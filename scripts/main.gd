@@ -9,6 +9,8 @@ const EnemyScript := preload("res://scripts/enemy.gd")
 const HudScript := preload("res://scripts/hud.gd")
 
 const CAM_DISTANCE := 17.0
+## The biggest window that still gets 4x MSAA: a little over 1920 x 1080.
+const MSAA_MAX_PIXELS := 2_400_000
 
 var world: World
 var player: PlayerScript
@@ -65,6 +67,8 @@ func _ready() -> void:
 	camera.position = Vector3(checkpoint.x + 2.0, checkpoint.y + 2.6, CAM_DISTANCE)
 	add_child(camera)
 	camera.make_current()
+	get_window().size_changed.connect(_fit_antialiasing)
+	_fit_antialiasing()
 
 	_poof_mat = ShaderMaterial.new()
 	_poof_mat.shader = load("res://shaders/puff.gdshader")
@@ -294,6 +298,19 @@ func _light_marker(post: Node3D) -> void:
 		gold.emission_energy_multiplier = 1.5
 		marker.material_override = gold
 	_poof(post.position + Vector3(0, 1.6, 0.4), Color(1.0, 0.9, 0.5), 8)
+
+
+## 4x MSAA suits all the thin needles and feathers best, but what it costs grows
+## with the window: full screen at 2880 x 1800 on an integrated GPU it took
+## longer than the rest of the frame put together (27 ms a frame, against 13 ms
+## with FXAA), and with pixels that small the two are hard to tell apart. So a
+## big window gets FXAA instead. (The MSAA setting in project.godot only applies
+## until this first runs.)
+func _fit_antialiasing() -> void:
+	var window := get_window()
+	var big := window.size.x * window.size.y > MSAA_MAX_PIXELS
+	window.msaa_3d = Viewport.MSAA_DISABLED if big else Viewport.MSAA_4X
+	window.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if big else Viewport.SCREEN_SPACE_AA_DISABLED
 
 
 func _update_camera(delta: float) -> void:

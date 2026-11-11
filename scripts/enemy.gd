@@ -22,6 +22,8 @@ const BEAVER_TOE_HIND := 0.2
 ## How close Toots gets before a porcupine puts its quills up.
 const PORCUPINE_ALARM := 4.5
 const PORCUPINE_HIP := 0.14
+## How close Toots gets before an eagle stares at him and lowers its talons.
+const EAGLE_ALARM := 7.0
 
 var kind := "beaver"
 var x_min := 0.0
@@ -54,6 +56,13 @@ var _twitch := 1.0              ## counts down to the next ear twitch
 var _twitch_ear := 0
 var _wing_l: Node3D
 var _wing_r: Node3D
+var _hand_l: Node3D             ## the outer wing, past the wrist
+var _hand_r: Node3D
+var _talons: Array[Node3D] = []
+var _flap := 0.0                ## where the wings are in their beat
+var _reach := 0.0               ## 0 = talons tucked up, 1 = lowered at Toots
+var _look_to := 0.0             ## where the eagle's head is snapping round to
+var _nod_to := 0.1
 var _fall := Vector3.ZERO
 var _was_above := false         ## Toots's feet were above our head last tick
 
@@ -95,6 +104,13 @@ func setup(p_kind: String, pos: Vector3, p_min: float, p_max: float, p_player: P
 	_blink = randf_range(0.5, 3.0)
 	_wing_l = _model.find_child("wing_L", true, false)
 	_wing_r = _model.find_child("wing_R", true, false)
+	_hand_l = _model.find_child("hand_L", true, false)
+	_hand_r = _model.find_child("hand_R", true, false)
+	for n in ["leg_L", "leg_R"]:
+		var talon := _model.find_child(n, true, false) as Node3D
+		if talon:
+			_talons.append(talon)
+	_flap = randf() * TAU
 	_model.rotation.y = _dir * deg_to_rad(70.0)
 	reset_physics_interpolation()     # we were placed, we didn't travel here
 
@@ -172,13 +188,7 @@ func _animate(delta: float, speed: float) -> void:
 	var yaw := _dir * deg_to_rad(62.0 if _def.has("fly") else 72.0)
 	_model.rotation.y = lerp_angle(_model.rotation.y, yaw, 1.0 - exp(-10.0 * delta))
 	if _def.has("fly"):
-		position.y = _base_y + sin(_t * 1.7) * 1.1
-		var flap := sin(_t * 9.0)
-		if _wing_l and _wing_r:
-			_wing_l.rotation.z = flap * 0.7 + 0.1
-			_wing_r.rotation.z = -flap * 0.7 - 0.1
-		_model.position.y = -flap * 0.06
-		_model.rotation.x = 0.15 + cos(_t * 1.7) * 0.2
+		_animate_eagle(delta, yaw)
 		return
 	var stride := absf(speed) * (5.0 if kind == "ram" else 9.0)
 	if kind == "ram":
@@ -360,6 +370,67 @@ func _animate_porcupine(delta: float, phase: float) -> void:
 		_head.basis = Basis(Vector3.UP, -sin(phase) * 0.1) * Basis(Vector3.RIGHT, _nod)
 
 	_breathe(3.2 + 4.0 * _bristle, 0.018)
+	_blink_eyes(delta)
+
+
+## The eagle rows its way up and glides back down, its wing tips trailing the
+## arm and folding in on the way up. It banks into its turns and holds its head
+## level while the body moves, looking about in jerks; when Toots is close it
+## fixes on him, lowers its talons and fans its tail.
+func _animate_eagle(delta: float, yaw: float) -> void:
+	var bob := _t * 1.7
+	position.y = _base_y + sin(bob) * 1.1
+	var climb := cos(bob)                         # 1 rising fastest, -1 sinking
+	var effort := smoothstep(-0.4, 0.3, climb)
+	_flap += delta * lerpf(4.0, 9.0, effort)
+	var amp := lerpf(0.05, 0.7, effort)
+	var beat := sin(_flap)
+	var rising := cos(_flap)                      # the wing's speed, up or down
+	var lift := lerpf(0.2, 0.05, effort) + beat * amp
+	# the tip lags behind: bent up on the way down, hanging and swept back on the way up
+	var tip := -rising * amp * 0.6 + 0.14 * (1.0 - effort)
+	var fold := maxf(0.0, rising) * amp * 0.9
+	if _wing_l and _wing_r:
+		_wing_l.rotation.z = lift
+		_wing_r.rotation.z = -lift
+	if _hand_l and _hand_r:
+		_hand_l.rotation = Vector3(0.0, fold, tip)
+		_hand_r.rotation = Vector3(0.0, -fold, -tip)
+	_model.position.y = -beat * amp * 0.1         # each downstroke heaves the body up
+
+	var gap := player.global_position - position
+	var alarmed := player.control_enabled and absf(gap.x) < EAGLE_ALARM and gap.y < 1.5 and gap.y > -9.0
+	_reach = lerpf(_reach, 1.0 if alarmed else 0.0, 1.0 - exp(-5.0 * delta))
+
+	var roll := clampf(-angle_difference(_model.rotation.y, yaw) * 0.45, -0.7, 0.7)
+	_model.rotation.z = lerpf(_model.rotation.z, roll, 1.0 - exp(-8.0 * delta))
+	_model.rotation.x = lerpf(_model.rotation.x, 0.05 - climb * 0.2 - 0.12 * _reach, 1.0 - exp(-6.0 * delta))
+
+	if _head:
+		_twitch -= delta
+		if _twitch < 0.0 and alarmed:
+			_twitch = randf_range(0.15, 0.5)
+			var to := (player.global_position + Vector3(0.0, 0.9, 0.0) - _head.global_position) * _model.global_basis
+			_look_to = clampf(atan2(to.x, to.z), -1.2, 1.2)
+			_nod_to = clampf(atan2(-to.y, Vector2(to.x, to.z).length()), -0.4, 1.0)
+		elif _twitch < 0.0:
+			_twitch = randf_range(0.7, 2.2)
+			_look_to = randf_range(-0.6, 0.6)
+			_nod_to = randf_range(0.0, 0.4)
+		_look = lerpf(_look, _look_to, 1.0 - exp(-22.0 * delta))
+		_nod = lerpf(_nod, _nod_to, 1.0 - exp(-22.0 * delta))
+		# most of the body's pitch and roll is taken back out at the neck
+		_head.basis = Basis(Vector3.BACK, -_model.rotation.z * 0.8) * Basis(Vector3.UP, _look) \
+				* Basis(Vector3.RIGHT, _nod - _model.rotation.x * 0.8)
+
+	for i in _talons.size():
+		var dangle := sin(_t * 2.3 + i * 1.7) * 0.05 + beat * amp * 0.06
+		_talons[i].rotation.x = lerpf(0.85, -0.45, _reach) + dangle
+
+	if _tail:
+		var fan := lerpf(0.75, 1.0, maxf(1.0 - effort, _reach)) + absf(_model.rotation.z) * 0.4
+		_tail.scale.x = lerpf(_tail.scale.x, fan, 1.0 - exp(-6.0 * delta))
+		_tail.rotation = Vector3(-climb * 0.18 + beat * amp * 0.1 - 0.25 * _reach, 0.0, -_model.rotation.z * 0.6)
 	_blink_eyes(delta)
 
 

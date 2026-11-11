@@ -6,7 +6,7 @@ import math
 import random
 import bmesh
 from mathutils import Vector, noise
-from lib import Part, mat, empty, align, face_key, TRS
+from lib import Part, mat, empty, align, face_key, TRS, tube, feather, vertex_colours
 
 
 def fbm(v, octaves=4):
@@ -67,29 +67,176 @@ def rock(seed, squash=0.7):
     return fn
 
 
-def pine(seed, height=3.2, tiers=5, snowy=False):
+def pine(seed, height=4.2, young=False, snowy=False):
+    """A ponderosa pine: orange plated bark split by dark furrows, whorls of
+    branches turning up at the ends, and long needles in brushes at the twig
+    tips. A young one is darker in the bark and feathered nearly to the ground."""
     def fn():
         rng = random.Random(seed)
+        crng = random.Random(seed + 100)     # colours, kept apart from the shapes
         root = empty("pine")
         p = Part("pine_mesh")
-        bark = mat("bark", "#4a3423", 0.95)
-        greens = [mat("pine_a", "#1f4a2c", 0.9), mat("pine_b", "#28593a", 0.9), mat("pine_c", "#173d27", 0.9)]
-        snow = mat("snow", "#f4f8fc", 0.6)
-        p.cone(bark, r1=0.14, r2=0.06, depth=height * 0.5, segs=6, smooth=False)
-        z = height * 0.2
-        for i in range(tiers):
-            t = i / (tiers - 1)
-            r = (0.95 - 0.68 * t) * height * 0.3
-            d = height * 0.34 * (1.0 - 0.3 * t)
-            g = greens[i % 3]
-            p.cone(g, loc=(rng.uniform(-0.03, 0.03), rng.uniform(-0.03, 0.03), z), r1=r, r2=0.0, depth=d,
-                   segs=7, rot=(rng.uniform(-4, 4), rng.uniform(-4, 4), rng.uniform(0, 50)), smooth=False)
+        furrow = mat("pine_furrow", "#2b1c15", 0.9)
+        if young:
+            plates = [mat("pine_plate_young_a", "#6a4a38", 0.9), mat("pine_plate_young_b", "#59392b", 0.9),
+                      mat("pine_plate_young_c", "#7d5238", 0.9)]
+        else:
+            plates = [mat("pine_plate_a", "#b9693a", 0.9), mat("pine_plate_b", "#a2552f", 0.9),
+                      mat("pine_plate_c", "#c98149", 0.9)]
+        plate_side = mat("pine_plate_side", "#74402a", 0.9)
+        limb = mat("pine_limb", "#4a3a31", 0.9)
+        sunlit = [mat("pine_needle_a", "#6b8c3d", 0.9), mat("pine_needle_b", "#577f39", 0.9), mat("pine_needle_c", "#497235", 0.9)]
+        shaded = [sunlit[2], mat("pine_needle_d", "#38602f", 0.9), mat("pine_needle_e", "#2a4e2a", 0.9)]
+        dead = mat("pine_needle_dead", "#b08a4c", 0.9)
+        cone_m = mat("pine_cone", "#7a4b2a", 0.9)
+        snow = mat("snow_matte", "#f4f8fc", 0.9)
+        Z = Vector((0, 0, 1))
+        SIDES = 8
+        FACET = 2 * math.pi / SIDES
+
+        r0 = height * (0.034 if young else 0.046)
+        lean = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), 0)) * height * 0.014
+        crown_base = height * (0.13 if young else 0.4)
+        reach = height * (0.27 if young else 0.25)
+
+        def centre(z):                       # a gentle S-bend up the trunk
+            t = z / height
+            return Vector((lean.x * math.sin(t * 2.6), lean.y * math.sin(t * 2.1 + 1.0), z))
+
+        def radius(z):
+            t = min(1.0, z / height)
+            flare = 1.0 + 0.5 * max(0.0, 1.0 - z / (r0 * 2.4)) ** 2
+            return r0 * (0.9 * (1.0 - t) ** 0.8 + 0.1) * flare
+
+        # ---- trunk: eight flat facets, dark as the furrows up to the crown
+        levels = [0.0, r0 * 0.8, r0 * 2.4] + [crown_base * f for f in (0.45, 0.75, 1.0, 1.25)]
+        levels += [crown_base * 1.25 + (height - crown_base * 1.25) * i / 4 for i in range(1, 5)]
+        rings = [[p.bm.verts.new(centre(z) + Vector((math.cos(k * FACET), math.sin(k * FACET), 0)) * radius(z))
+                  for k in range(SIDES)] for z in levels]
+        for i, (a, b) in enumerate(zip(rings, rings[1:])):
+            for k in range(SIDES):
+                f = p.bm.faces.new((a[k], a[(k + 1) % SIDES], b[(k + 1) % SIDES], b[k]))
+                f.material_index = p._mi(furrow if levels[i] < crown_base * 1.2 else limb)
+                f.smooth = False
+        p.bm.faces.new(rings[-1]).material_index = p._mi(limb)
+
+        def on_trunk(angle, z, out):
+            # a point on the flat facet under `angle`, `out` proud of it
+            phi = angle - (math.floor(angle / FACET) + 0.5) * FACET
+            rad = radius(z) * math.cos(FACET / 2) / math.cos(phi) + out
+            return centre(z) + Vector((math.cos(angle), math.sin(angle), 0)) * rad
+
+        # ---- bark: a column of raised plates up each facet
+        for j in range(SIDES):
+            z = rng.uniform(0.0, r0)
+            while z < crown_base * 1.2:
+                h = r0 * rng.uniform(1.2, 2.6)
+                a0 = (j + 0.5 - rng.uniform(0.38, 0.45)) * FACET
+                a1 = (j + 0.5 + rng.uniform(0.38, 0.45)) * FACET
+                lift = radius(z) * 0.13
+                tilt = [rng.uniform(-0.12, 0.12) * h for _ in range(4)]
+                corners = ((a0, z + tilt[0]), (a1, z + tilt[1]), (a1, z + h + tilt[2]), (a0, z + h + tilt[3]))
+                base = [on_trunk(a, zz, 0.002) for a, zz in corners]
+                mid = sum(base, Vector()) / 4
+                out = Vector((math.cos((j + 0.5) * FACET), math.sin((j + 0.5) * FACET), 0))
+                bv = [p.bm.verts.new(v) for v in base]
+                tv = [p.bm.verts.new(mid + (v - mid) * rng.uniform(0.7, 0.84) + out * lift) for v in base]
+                faces = [(tv, crng.choice(plates))]
+                faces += [((bv[i], bv[(i + 1) % 4], tv[(i + 1) % 4], tv[i]), plate_side) for i in range(4)]
+                for vs, m in faces:
+                    f = p.bm.faces.new(vs)
+                    f.material_index = p._mi(m)
+                    f.smooth = False
+                z += h + r0 * rng.uniform(0.12, 0.28)
+        if not young:
+            for _ in range(3):                                                 # stubs of branches long since shed
+                a = rng.uniform(0, 2 * math.pi)
+                at = on_trunk(a, crown_base * rng.uniform(0.35, 0.95), -0.02)
+                d = Vector((math.cos(a), math.sin(a), 0.35))
+                p.cone(limb, r1=r0 * 0.22, r2=r0 * 0.12, depth=r0 * rng.uniform(0.5, 1.1), segs=5, matrix=align(at, d), smooth=False)
+
+        # ---- foliage: a bottle-brush of needles at the end of each twig
+        needle = height * (0.105 if young else 0.095)
+
+        def brush(at, axis, light, size=1.0):
+            axis = axis.normalized()
+            palette = sunlit if crng.random() < light else shaded
+            stem = needle * 0.7 * size
+            count = 8
+            for i in range(count):
+                s = (i + rng.random()) / count
+                base = at - axis * (stem * (1.0 - s))
+                u = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1)))
+                radial = u - axis * u.dot(axis)
+                if radial.length < 0.05:
+                    radial = axis.orthogonal()
+                d = (axis * (0.3 + 0.9 * s) + radial.normalized()).normalized()
+                L = needle * size * rng.uniform(0.8, 1.2)
+                e1 = d.orthogonal().normalized()
+                e2 = d.cross(e1)
+                a0 = rng.uniform(0, 2.1)
+                ring = [p.bm.verts.new(base + (e1 * math.cos(a0 + k * 2.0944) + e2 * math.sin(a0 + k * 2.0944)) * needle * 0.11)
+                        for k in range(3)]
+                tip = p.bm.verts.new(base + d * L - Z * (L * 0.14))
+                m = dead if crng.random() < 0.03 else crng.choice(palette)
+                for k in range(3):
+                    f = p.bm.faces.new((ring[k], ring[(k + 1) % 3], tip))
+                    f.material_index = p._mi(m)
+                    f.smooth = False
             if snowy:
-                p.cone(snow, loc=(0, 0, z + d * 0.45), r1=r * 0.56, r2=0.0, depth=d * 0.56, segs=7,
-                       rot=(0, 0, rng.uniform(0, 50)), smooth=False)
-            z += d * 0.52
+                p.cone(snow, r1=needle * 0.62 * size, r2=needle * 0.22 * size, depth=needle * 0.26, segs=5,
+                       matrix=TRS(tuple(at - axis * (stem * 0.5) + Z * needle * 0.1), rot=(rng.uniform(-12, 12), rng.uniform(-12, 12), rng.uniform(0, 72))),
+                       smooth=False)
+            elif not young and crng.random() < 0.07:
+                p.sphere(cone_m, loc=tuple(at - axis * stem - Z * needle * 0.2), scale=(needle * 0.2, needle * 0.2, needle * 0.3),
+                         segs=6, rings=4, smooth=False)
+
+        def along(points, s):
+            (a, b, c) = points
+            return a + (b - a) * (s * 2) if s < 0.5 else b + (c - b) * (s * 2 - 1)
+
+        whorls = max(4, round((height - crown_base) / (needle * 0.95)))
+        for w in range(whorls):
+            t = w / (whorls - 1)                                               # 0 at the bottom of the crown, 1 at the top
+            z = crown_base + (height * 0.95 - crown_base) * t ** 0.92
+            if young:
+                span = reach * (1.0 - 0.88 * t)
+            else:
+                span = reach * (0.78 + 1.1 * t if t < 0.2 else 1.0 - 1.1 * (t - 0.2))
+            count = 5 if t < 0.7 else 4 if t < 0.9 else 3
+            turn = rng.uniform(0, 2 * math.pi)
+            for b in range(count):
+                az = turn + 2 * math.pi * b / count + rng.uniform(-0.35, 0.35)
+                out = Vector((math.cos(az), math.sin(az), 0))
+                L = span * rng.uniform(0.8, 1.1)
+                rise = -0.08 + 0.8 * t                                         # low boughs sag, high ones reach up
+                start = centre(z) + out * (radius(z) * 0.4)
+                bough = (start, start + out * (L * 0.55) + Z * (L * (0.55 * rise - 0.04)),
+                         start + out * L + Z * (L * (rise + 0.2)))
+                thick = max(r0 * 0.12, radius(z) * 0.42)
+                # no end caps: one is inside the trunk, the other inside a brush of needles
+                tube(p, limb, bough, [(thick, thick), (thick * 0.6, thick * 0.6), (thick * 0.25, thick * 0.25)],
+                     around=4, side=out.cross(Z), smooth=False, caps=False)
+                light = 0.3 + 0.5 * t
+                brush(bough[2], bough[2] - bough[1] + Z * (L * 0.2), light + 0.15, 1.1)
+                twigs = 1 if L < needle * 1.2 else 2 if L < needle * 1.9 else 3 if L < needle * 2.4 else 4
+                for k in range(twigs):
+                    s = 0.22 + 0.7 * (k + rng.random()) / twigs
+                    at = along(bough, s)
+                    a2 = az + rng.choice((-1, 1)) * rng.uniform(0.7, 1.4)
+                    d = Vector((math.cos(a2), math.sin(a2), rng.uniform(0.3, 0.7)))
+                    end = at + d.normalized() * (L * rng.uniform(0.22, 0.4))
+                    tube(p, limb, (at, end), [(thick * 0.3, thick * 0.3), (thick * 0.15, thick * 0.15)], around=3,
+                         side=d.cross(Z), smooth=False, caps=False)
+                    brush(end, d, light)
+        top = centre(height)
+        brush(top + Z * needle * 0.5, Z, 0.9, 1.2)                             # the leader
+        for k in range(3):
+            a = rng.uniform(0, 2 * math.pi)
+            d = Vector((math.cos(a), math.sin(a), 0.9))
+            brush(top - Z * needle * 0.6 + d * needle * 0.8, d, 0.8)
         p.finish(parent=root)
-        return root
+        return vertex_colours(root)
     return fn
 
 
@@ -285,18 +432,47 @@ def ledge(width, seed):
 
 
 def berry():
+    """A sprig of three huckleberries, each hanging from its own stalk under a
+    little green star of a calyx."""
     root = empty("berry")
     p = Part("berry_mesh")
-    skin = mat("huckleberry", "#4b2f9e", 0.25, emit=0.25)
-    crown = mat("huckleberry_crown", "#2a1a5e", 0.5)
+    skin = mat("huckleberry", "#32226f", 0.2, emit=0.1)
+    scar = mat("huckleberry_scar", "#150d2c", 0.5)
+    green = mat("huckleberry_stem", "#7f9659", 0.7)
     leaf = mat("leaf", "#4f9a3c", 0.7)
-    p.sphere(skin, loc=(0, 0, 0), scale=0.2, segs=16, rings=12)
-    p.sphere(mat("berry_shine", "#cfc4ff", 0.2, emit=0.6), loc=(-0.07, -0.13, 0.09), scale=(0.04, 0.03, 0.05), segs=8, rings=6)
-    p.cone(crown, loc=(0, 0, 0.17), r1=0.07, r2=0.09, depth=0.05, segs=5, smooth=False)
-    p.cone(mat("bark", "#4a3423", 0.95), loc=(0, 0, 0.2), r1=0.015, r2=0.012, depth=0.1, segs=5, rot=(0, 15, 0))
-    p.sphere(leaf, loc=(0.1, 0, 0.3), scale=(0.11, 0.05, 0.015), rot=(0, -25, 0), segs=10, rings=6)
+    leaf_tip = mat("leaf_light", "#69ad48", 0.7)
+    Z = Vector((0, 0, 1))
+    fork = Vector((0.0, 0.0, 0.2))
+    for i, (r, off, z) in enumerate(((0.15, 0.12, -0.1), (0.13, 0.125, -0.03), (0.112, 0.12, 0.03))):
+        a = math.radians(250 + i * 120)
+        c = Vector((math.cos(a) * off, math.sin(a) * off, z))
+        n = ((fork - c).normalized() + Z * 0.8).normalized()           # the way its stalk leaves it
+        m = align(c, n)
+        p.sphere(skin, scale=(r, r, r * 0.95), segs=14, rings=9, matrix=m)
+        # the scar underneath: a shallow cone poking through the skin, its rim buried
+        p.cone(scar, loc=(0, 0, -r * 0.9), r1=r * 0.22, r2=0.0, depth=r * 0.075, rot=(180, 0, 0), segs=6, caps=False, matrix=m)
+
+        def cap(polar, turn, proud):
+            pa, ta = math.radians(polar), math.radians(turn)
+            return p.bm.verts.new(m @ (Vector((math.sin(pa) * math.cos(ta), math.sin(pa) * math.sin(ta), math.cos(pa))) * (r * proud)))
+        # proud enough that a sepal, which is flat from the apex to its point,
+        # clears the faceted skin under its middle
+        apex = cap(0, 0, 1.05)
+        dips = [cap(20, k * 72 - 36, 1.03) for k in range(5)]
+        for k in range(5):                                               # five pointed sepals
+            f = p.bm.faces.new((apex, dips[k], cap(50, k * 72, 1.09), dips[(k + 1) % 5]))
+            f.material_index = p._mi(green)
+            f.smooth = False
+        top = c + n * (r * 0.98)
+        tube(p, green, (top, top + n * 0.05 + (fork - top) * 0.25, fork),
+             [(0.021, 0.021), (0.013, 0.013), (0.012, 0.012)], around=5, side=n.orthogonal())
+    tip = Vector((0.03, 0.01, 0.36))
+    tube(p, green, (fork - Z * 0.01, fork + Vector((0.025, 0.0, 0.08)), tip), [(0.016, 0.016), (0.014, 0.014), (0.012, 0.012)], around=5)
+    for a, length in ((20, 0.2), (200, 0.16)):
+        d = Vector((math.cos(math.radians(a)), math.sin(math.radians(a)), 0.25))
+        feather(p, leaf, leaf_tip, tip - Z * 0.03, d, Z, length, length * 0.55, finger=0.35, curl=-0.22, thick=0.012)
     p.finish(parent=root)
-    return root
+    return vertex_colours(root)          # everything but the glowing skin becomes one surface
 
 
 def beans():
@@ -376,9 +552,9 @@ def signpost():
 def register(asset):
     asset("rock_a", zoom=1.3)(rock(1))
     asset("rock_b", zoom=1.3)(rock(2, squash=1.1))
-    asset("pine_a", zoom=1.2)(pine(1, 3.4, 5))
-    asset("pine_b", zoom=1.2)(pine(2, 2.4, 4))
-    asset("pine_snow", zoom=1.2)(pine(3, 3.8, 6, snowy=True))
+    asset("pine_a", zoom=1.2)(pine(1, 4.6))
+    asset("pine_b", zoom=1.2)(pine(2, 2.9, young=True))
+    asset("pine_snow", zoom=1.2)(pine(3, 4.8, snowy=True))
     asset("mountain_a", view=(0.0, -1.0, 0.18), zoom=1.3)(mountain(1, [(0, 0, 1.0, 1.15), (0.55, 0.1, 0.62, 0.7), (-0.6, 0.05, 0.5, 0.65)]))
     asset("mountain_b", view=(0.0, -1.0, 0.18), zoom=1.3)(mountain(2, [(-0.35, 0, 0.9, 0.95), (0.4, 0.05, 0.98, 0.9)], snowline=0.5))
     asset("mountain_c", view=(0.0, -1.0, 0.18), zoom=1.3)(mountain(3, [(0.1, 0, 0.72, 1.2), (-0.65, 0.1, 0.52, 0.6), (0.75, 0, 0.45, 0.55)], snowline=0.46))

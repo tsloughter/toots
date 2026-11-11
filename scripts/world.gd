@@ -17,7 +17,23 @@ var _snow: StandardMaterial3D
 func model(model_name: String) -> Node3D:
 	if not _cache.has(model_name):
 		_cache[model_name] = load("res://models/%s.glb" % model_name)
+		# the materials belong to the model, so setting them up on one copy does for all
+		var first: Node = _cache[model_name].instantiate()
+		_use_paint(first)
+		first.free()
 	return _cache[model_name].instantiate()
+
+
+func _use_paint(node: Node) -> void:
+	## Some models carry their colours on their vertices (see vertex_colours in
+	## blender/lib.py), which the importer doesn't always switch on.
+	if node is MeshInstance3D and node.mesh:
+		for i in node.mesh.get_surface_count():
+			var m := node.mesh.surface_get_material(i) as BaseMaterial3D
+			if m and m.resource_name.begins_with("paint"):
+				m.vertex_color_use_as_albedo = true
+	for c in node.get_children():
+		_use_paint(c)
 
 
 func place(model_name: String, pos: Vector3, size := Vector3.ONE, yaw := 0.0, parent: Node = self) -> Node3D:
@@ -94,7 +110,11 @@ func _build_environment() -> void:
 	sun.light_color = Color("fff2da")
 	sun.light_energy = 1.3
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 70.0
+	# Everything that takes a shadow is 14 to 26 units from the camera, so one
+	# shadow map covers it. Split four ways (the default) the trees were drawn
+	# into several of them each frame, and into a coarser one at that.
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 36.0
 	add_child(sun)
 
 

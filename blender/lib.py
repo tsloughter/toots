@@ -300,6 +300,74 @@ class Part:
         return ob
 
 
+def tube(part, material, path, radii, around=8, side=(1, 0, 0), smooth=True, caps=True):
+    """Sweep an ellipse along the points of `path`, closed at both ends. radii
+    is one (across, deep) pair per point; `across` is measured along `side`.
+    Leave the ends open (caps=False) where both are buried in something else."""
+    side = Vector(side).normalized()
+    pts = [Vector(p) for p in path]
+    mi = part._mi(material)
+    rings = []
+    for i, c in enumerate(pts):
+        t = (pts[min(i + 1, len(pts) - 1)] - pts[max(i - 1, 0)]).normalized()
+        s = (side - t * side.dot(t)).normalized()
+        n = t.cross(s)
+        across, deep = radii[i]
+        rings.append([part.bm.verts.new(c + s * (math.cos(a) * across) + n * (math.sin(a) * deep))
+                      for a in (2 * math.pi * j / around for j in range(around))])
+    faces = [(a[j], a[(j + 1) % around], b[(j + 1) % around], b[j])
+             for a, b in zip(rings, rings[1:]) for j in range(around)]
+    if caps:
+        faces += [tuple(reversed(rings[0])), tuple(rings[-1])]
+    for vs in faces:
+        f = part.bm.faces.new(vs)
+        f.material_index = mi
+        f.smooth = smooth
+
+
+def feather(part, main, edge, root, along, up, length, width, finger=0.0, curl=0.0,
+            thick=0.006, closed=True, under=None, stations=(0.0, 0.4, 0.74, 0.92)):
+    """A flat feather from `root` along `along`, its upper side towards `up`:
+    a low tent over the shaft, rounded at the tip, with the end of it in `edge`.
+
+    finger narrows the outer half (the slotted primaries of a wing tip) and
+    curl bends the tip towards `up`. Leave it open underneath (closed=False)
+    where it lies against the body, or give the underside its own material.
+    stations are where along its length it gets a row of vertices: fewer make a
+    cheaper, more pointed feather, and with only two just the tip is in `edge`."""
+    along = Vector(along).normalized()
+    up = Vector(up)
+    up = (up - along * up.dot(along)).normalized()
+    side = along.cross(up)
+    root = Vector(root)
+    bm = part.bm
+    rows = []
+    for t in stations:
+        w = width * 0.5 * min(1.0, 0.5 + 1.6 * t)                       # narrow at the quill
+        w *= 1.0 - finger * min(1.0, max(0.0, (t - 0.3) / 0.25))
+        if t > 0.7:
+            w *= math.sqrt(max(0.0, 1.0 - ((t - 0.7) / 0.32) ** 2))
+        c = root + along * (length * t) + up * (curl * length * t * t)
+        rows.append((bm.verts.new(c - side * w), bm.verts.new(c + up * thick), bm.verts.new(c + side * w)))
+    tip = bm.verts.new(root + along * length + up * (curl * length))
+    faces = []
+    last = len(rows) - 1
+    for i in range(last):
+        (l0, t0, r0), (l1, t1, r1) = rows[i], rows[i + 1]
+        m = edge if i == last - 1 and last > 1 else main
+        faces += [((l0, t0, t1, l1), m), ((t0, r0, r1, t1), m)]
+        if closed:
+            faces.append(((r0, l0, l1, r1), under or m))
+    l, t, r = rows[-1]
+    faces += [((l, t, tip), edge), ((t, r, tip), edge)]
+    if closed:
+        faces += [((r, l, tip), under or edge), ((rows[0][0], rows[0][2], rows[0][1]), main)]
+    for vs, m in faces:
+        f = bm.faces.new(vs)
+        f.material_index = part._mi(m)
+        f.smooth = False
+
+
 def blob(name, build, voxel=0.035, smooth_iter=8, tris=2800):
     """Union the primitives added by build(part) into one smooth blobby mesh
     (voxel remesh + smooth + decimate to about `tris` triangles) and return it

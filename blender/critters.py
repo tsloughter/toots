@@ -7,7 +7,7 @@ import math
 import random
 import bmesh
 from mathutils import Matrix, Vector
-from lib import Part, blob, mat, empty, align, TRS, vertex_colours
+from lib import Part, blob, mat, empty, align, TRS, vertex_colours, tube, feather
 
 
 def eyes(part, x, y, z, r=0.03, white=False):
@@ -715,39 +715,260 @@ def porcupine():
 
 
 def eagle():
+    """A bald eagle in a glide, centred on its body rather than standing on the
+    ground. Each wing bends at the wrist (hand_* is a child of wing_*)."""
+    rng = random.Random(11)
+    crng = random.Random(29)         # colour dither, kept apart from the feather shapes
     root = empty("eagle")
-    brown = mat("eagle_brown", "#3b2a1e", 0.85)
-    brown_l = mat("eagle_brown_light", "#5a4230", 0.85)
-    white = mat("eagle_white", "#f3f1ea", 0.8)
+    skin = mat("eagle_brown_dark", "#2c1f17", 0.9)
+    brown = [mat("eagle_brown", "#3b2a1e", 0.85), skin, mat("eagle_brown_warm", "#4b3525", 0.85)]
+    fringe = [mat("eagle_fringe", "#7d5f42", 0.85), mat("eagle_fringe_pale", "#96764f", 0.85), brown[2]]
+    flight = mat("eagle_flight", "#1f1712", 0.8)
+    flight_tip = mat("eagle_flight_tip", "#34271d", 0.8)
+    white = [mat("eagle_white", "#f3f1ea", 0.8), mat("eagle_white_shade", "#d9d5c8", 0.85)]
+    white_under = mat("eagle_white_under", "#bdb9ae", 0.85)      # so the tail shows against the sky from below
     yellow = mat("eagle_yellow", "#f2b632", 0.45)
-    b = Part("body")
-    b.sphere(brown, loc=(0, 0.02, 0), scale=(0.16, 0.34, 0.15), segs=18, rings=12)
-    b.sphere(white, loc=(0, -0.34, 0.07), scale=(0.115, 0.13, 0.11), segs=16, rings=10)       # head
-    b.cone(yellow, loc=(0, -0.43, 0.06), r1=0.05, r2=0.03, depth=0.1, rot=(90, 0, 0), segs=8)   # beak
-    b.sphere(yellow, loc=(0, -0.545, 0.035), scale=(0.03, 0.035, 0.045), segs=8, rings=6)       # hook
-    # stern eagle eyes with a brow
-    eyes(b, 0.085, -0.41, 0.1, 0.022)
-    for sx in (-1, 1):
-        b.box(white, loc=(sx * 0.08, -0.41, 0.135), scale=(0.045, 0.045, 0.012), rot=(0, sx * 25, sx * -15), bevel=0.004)
-        b.sphere(yellow, loc=(sx * 0.07, 0.05, -0.16), scale=(0.035, 0.07, 0.03), segs=8, rings=6)   # talons
-    for i in range(5):                                                                           # tail fan
-        a = (i - 2) * 13
-        b.box(white, loc=(math.sin(math.radians(a)) * 0.22, 0.33 + math.cos(math.radians(a)) * 0.22, 0.0),
-              scale=(0.045, 0.16, 0.012), rot=(0, 0, -a), bevel=0.005)
-    b.finish(parent=root)
+    yellow_d = mat("eagle_yellow_dark", "#d8981c", 0.45)
+    iris = mat("eagle_iris", "#f6e08a", 0.3)
+    talon = mat("eagle_talon", "#15110e", 0.3)
+    hole = mat("mouth_dark", "#020202", 1.0)
+    black = mat("eagle_pupil", "#060606", 0.3)       # as rough as the iris, so the two are one surface
+    shine = mat("eye_shine", "#ffffff", 0.2, emit=1.0)
+    Z = Vector((0, 0, 1))
+
+    # Contour feathers are small and mostly lie under one another, so they get
+    # fewer rows of vertices than the flight feathers: three on the body and
+    # wings, two on the head and legs where a whole feather is a few pixels.
+    # The pale fringe starts at 0.74 either way, as it does on a full feather.
+    CONTOUR = (0.0, 0.74, 0.92)
+    SMALL = (0.0, 0.74)
+
+    def plumage(part, samples, coat, length, width, flow=(0, 1, 0), lift=0.22, scale_fn=None, finger=0.0,
+                stations=CONTOUR):
+        # contour feathers lying along the body like shingles
+        flow = Vector(flow).normalized()
+        for p, n in samples:
+            k = 1.0 if scale_fn is None else scale_fn(p, n)
+            if k <= 0:
+                continue
+            t = flow - n * flow.dot(n)
+            t = t.normalized() if t.length > 0.05 else Vector((0, 0, -1))
+            jit = Vector((rng.uniform(-1, 1), rng.uniform(-1, 1), rng.uniform(-1, 1))) * 0.18
+            along = (t + n * lift + jit).normalized()
+            L = rng.uniform(*length) * k
+            main, tip = coat(p, n)
+            feather(part, main, tip, p - along * (L * 0.2) - n * 0.004, along, n, L,
+                    rng.uniform(*width) * (0.55 + 0.45 * k), finger=finger, thick=0.009, closed=False,
+                    stations=stations)
+
+    def brown_coat(p, n):
+        return crng.choice(brown), crng.choice(fringe)
+
+    def white_coat(p, n):
+        return crng.choice(white), white[0]
+
+    # ---- body: deep chest tapering to the rump
+    def body_shape(p):
+        p.sphere(skin, loc=(0, -0.1, -0.01), scale=(0.165, 0.23, 0.165), segs=24, rings=16)    # chest
+        p.sphere(skin, loc=(0, 0.12, -0.005), scale=(0.145, 0.27, 0.135), segs=24, rings=16)   # belly
+        p.sphere(skin, loc=(0, 0.33, 0.0), scale=(0.095, 0.15, 0.075), segs=16, rings=10)      # rump
+        p.sphere(skin, loc=(0, -0.25, 0.03), scale=(0.115, 0.13, 0.115), segs=16, rings=10)    # neck
+
+    def body_coat(p, n):
+        d = crng.uniform(-0.04, 0.04)
+        if p.y < -0.27 + d or p.y > 0.36 + d:
+            return white_coat(p, n)                  # white runs down the neck, and over the tail
+        return brown_coat(p, n)
+
+    body = blob("body", body_shape, voxel=0.025, smooth_iter=8, tris=1400)
+    body.mats = [skin]
+    samples = body.sample_surface(430, rng)
+    body.decimate(700)
+    plumage(body, samples, body_coat, (0.1, 0.15), (0.07, 0.095))
+    body.finish(parent=root)
+
+    # ---- head: white, with a heavy hooked beak and a scowl
+    skull = Vector((0, -0.385, 0.085))
+
+    def head_shape(p):
+        p.sphere(skin, loc=(0, -0.3, 0.045), scale=(0.095, 0.12, 0.095), segs=18, rings=12)    # neck
+        p.sphere(skin, loc=tuple(skull), scale=(0.088, 0.105, 0.082), segs=20, rings=12)
+        p.sphere(skin, loc=(0, -0.445, 0.08), scale=(0.058, 0.06, 0.052), segs=16, rings=10)   # forehead
+
+    head = blob("head", head_shape, voxel=0.016, smooth_iter=6, tris=1000)
+    head.mats = [white[0]]
+    bvh = head.bvh()
+    samples = head.sample_surface(250, rng)
+    head.decimate(500)
+
+    def surf(origin, direction):
+        hit, n, _, _ = bvh.ray_cast(Vector(origin), Vector(direction).normalized())
+        return hit, n
+
+    # upper mandible, arching over into the hook
+    tube(head, yellow,
+         [(0, -0.44, 0.08), (0, -0.5, 0.08), (0, -0.545, 0.073), (0, -0.582, 0.06),
+          (0, -0.606, 0.036), (0, -0.612, 0.008), (0, -0.604, -0.014)],
+         [(0.044, 0.044), (0.041, 0.042), (0.036, 0.039), (0.028, 0.033), (0.019, 0.025), (0.011, 0.015), (0.002, 0.003)],
+         around=10)
+    tube(head, yellow_d, [(0, -0.45, 0.036), (0, -0.52, 0.034), (0, -0.565, 0.037)],
+         [(0.036, 0.013), (0.03, 0.012), (0.012, 0.006)], around=8)
+    bare = []
+    eye_parts = []
     for sx, side in ((1, "L"), (-1, "R")):
+        head.sphere(hole, loc=(sx * 0.03, -0.497, 0.107), scale=(0.006, 0.012, 0.006), segs=6, rings=4)    # nostril
+        tube(head, yellow, [(sx * 0.034, -0.5, 0.044), (sx * 0.052, -0.455, 0.046), (sx * 0.064, -0.415, 0.052)],
+             [(0.008, 0.008), (0.008, 0.007), (0.003, 0.003)], around=5, side=(0, 0, 1))                   # gape
+        d = Vector((sx * 0.8, -0.55, 0.22)).normalized()
+        hit, n = surf(skull + d, -d)
+        bare.append((hit, 0.04))
+        head.sphere(white[1], scale=(0.03, 0.03, 0.008), segs=10, rings=6, matrix=align(hit, n))           # socket
+        e = Part("eye_" + side)
+        m = align(hit, n)
+        e.sphere(iris, loc=(0, 0, 0.003), scale=(0.024, 0.024, 0.015), segs=8, rings=6, matrix=m)
+        e.sphere(black, loc=(0, 0, 0.013), scale=(0.0125, 0.0125, 0.006), segs=6, rings=4, matrix=m)
+        e.sphere(shine, loc=tuple(hit + n * 0.019 + Vector((0, -0.006, 0.007))), scale=0.0055, segs=6, rings=4)
+        eye_parts.append((e, hit.copy()))
+        # the brow shelf that gives an eagle its glare
+        head.sphere(white[0], loc=tuple(hit + n * 0.012 + Vector((0, -0.008, 0.025))), scale=(0.016, 0.048, 0.01),
+                    rot=(14, 0, -sx * 14), segs=10, rings=6)
+
+    def head_fur(p, n):
+        if p.y < -0.485:
+            return 0.0
+        for c, r in bare:
+            if (p - c).length < r:
+                return 0.0
+        return 0.6 if p.y < -0.36 else 1.0          # sleek on the crown, hackles down the neck
+
+    plumage(head, samples, white_coat, (0.06, 0.09), (0.03, 0.042), flow=(0, 1, -0.15), lift=0.12,
+            scale_fn=head_fur, finger=0.45, stations=SMALL)
+    head_ob = head.finish(origin=(0, -0.27, 0.04), parent=root)
+    for e, at in eye_parts:
+        e.finish(origin=tuple(at), parent=head_ob)
+
+    # ---- wings: a thin plate carrying rows of coverts, with the flight
+    # feathers fanned along its trailing edge. Sections are
+    # (span, leading edge y, trailing edge y, z, thickness).
+    WRIST, TIP = 0.66, 0.94
+    SEC = [(0.08, -0.15, 0.10, 0.055, 0.03), (0.24, -0.185, 0.085, 0.06, 0.032), (0.44, -0.20, 0.06, 0.06, 0.028),
+           (WRIST, -0.205, 0.02, 0.058, 0.022), (0.79, -0.19, -0.03, 0.056, 0.016), (TIP, -0.15, -0.07, 0.054, 0.009)]
+    TOP = [(0.0, 0.0), (0.25, 1.0), (0.65, 0.6), (1.0, 0.0)]
+    UNDER = [(0.0, 0.0), (0.25, -0.5), (0.65, -0.25), (1.0, 0.0)]
+
+    def table(rows, x):
+        for a, b in zip(rows, rows[1:]):
+            if x <= b[0] or b is rows[-1]:
+                t = (x - a[0]) / (b[0] - a[0])
+                return [a[i] + (b[i] - a[i]) * t for i in range(1, len(a))]
+
+    for sx, side in ((1, "L"), (-1, "R")):
+        def plate(part, x0, x1, steps):
+            tmp = bmesh.new()
+            rings = []
+            for i in range(steps + 1):
+                x = x0 + (x1 - x0) * i / steps
+                yl, yt, z, th = table(SEC, x)
+                ring = [(cf, table(TOP, cf)[0]) for cf in (0.0, 0.25, 0.65, 1.0)]
+                ring += [(cf, table(UNDER, cf)[0]) for cf in (0.65, 0.25)]
+                rings.append([tmp.verts.new((sx * x, yl + (yt - yl) * cf, z + th * h)) for cf, h in ring])
+            for a, b in zip(rings, rings[1:]):
+                for j in range(6):
+                    tmp.faces.new((a[j], a[(j + 1) % 6], b[(j + 1) % 6], b[j]))
+            tmp.faces.new(rings[0])
+            tmp.faces.new(rings[-1])
+            bmesh.ops.recalc_face_normals(tmp, faces=tmp.faces)
+            part.merge(tmp, Matrix.Identity(4), skin)
+
+        def coverts(part, x0, x1, rows, top, swing=0.0):
+            for cf, L, W in rows:
+                count = max(2, round((x1 - x0) / (W * 0.6)))
+                for i in range(count):
+                    x = x0 + (x1 - x0) * (i + rng.uniform(0.25, 0.75)) / count
+                    yl, yt, z, th = table(SEC, x)
+                    h = z + th * table(TOP if top else UNDER, cf)[0] + (0.003 if top else -0.003)
+                    a = math.radians(swing * (x - WRIST) / (TIP - WRIST) + rng.uniform(-9, 9))
+                    along = Vector((sx * math.sin(a), math.cos(a), 0.07 if top else -0.07))
+                    main, tip = brown_coat(None, None)
+                    feather(part, main, tip, Vector((sx * x, yl + (yt - yl) * cf, h)) - along * 0.012, along,
+                            Z if top else -Z, L * rng.uniform(0.9, 1.1), W, thick=0.008, closed=False,
+                            stations=CONTOUR)
+
+        def quill(part, x, y, z, angle, L, W, finger=0.0, curl=0.0):
+            a = math.radians(angle)
+            along = Vector((sx * math.sin(a), math.cos(a), -0.05)).normalized()
+            # each one tips a little, so it lies on its neighbour like a shingle
+            feather(part, flight, flight_tip, Vector((sx * x, y, z)) - along * 0.03, along, (-sx * 0.16, 0, 1),
+                    L, W, finger=finger, curl=curl, stations=(0.0, 0.3, 0.55, 0.8, 0.94))
+
         w = Part("wing_" + side)
-        w.sphere(brown, loc=(sx * 0.36, 0.02, 0.02), scale=(0.34, 0.2, 0.035), segs=16, rings=8)
-        w.sphere(brown_l, loc=(sx * 0.3, -0.05, 0.035), scale=(0.26, 0.11, 0.03), segs=14, rings=8)
-        for i in range(6):                                                                       # primaries
-            a = -35 + i * 17
-            ca, sa = math.cos(math.radians(a)), math.sin(math.radians(a))
-            w.box(brown, loc=(sx * (0.62 + ca * 0.16), 0.03 + sa * 0.16, 0.02),
-                  scale=(0.17, 0.038, 0.01), rot=(0, 0, sx * a), bevel=0.004)
-        for i in range(5):                                                                       # secondaries
-            w.box(brown, loc=(sx * (0.16 + i * 0.1), 0.2, 0.015), scale=(0.045, 0.11, 0.01), bevel=0.004)
-        w.finish(origin=(sx * 0.1, 0.0, 0.05), parent=root)
-    return root
+        plate(w, SEC[0][0], WRIST, 4)
+        for i in range(11):                                                    # secondaries
+            f = i / 10
+            x = 0.12 + (WRIST - 0.15) * f
+            yl, yt, z, th = table(SEC, x)
+            quill(w, x, yt - 0.04, z - 0.004 + i * 0.001, -4 + 12 * f, 0.3 + 0.03 * f, 0.09)
+        coverts(w, 0.1, WRIST, [(0.62, 0.17, 0.075), (0.42, 0.125, 0.07), (0.24, 0.1, 0.065), (0.07, 0.08, 0.06)], True)
+        coverts(w, 0.1, WRIST, [(0.72, 0.15, 0.08), (0.45, 0.13, 0.08), (0.15, 0.12, 0.075)], False)
+        wing_ob = w.finish(origin=(sx * 0.1, -0.1, 0.06), parent=root)
+
+        h = Part("hand_" + side)
+        plate(h, WRIST - 0.02, TIP, 3)
+        lengths = (0.35, 0.37, 0.4, 0.43, 0.47, 0.5, 0.52, 0.52, 0.49, 0.42)
+        for i in range(10):                                                    # primaries, the outer six slotted
+            f = i / 9
+            x = WRIST + 0.01 + (TIP - WRIST - 0.02) * f
+            yl, yt, z, th = table(SEC, x)
+            quill(h, x, yt - 0.03 * (1 - f), z - 0.004 + i * 0.001, 10 + 80 * f ** 0.85, lengths[i],
+                  0.088 - 0.016 * f, finger=0.5 if i >= 4 else 0.0, curl=0.07 * f)
+        coverts(h, WRIST, TIP - 0.01, [(0.7, 0.16, 0.07), (0.4, 0.12, 0.065), (0.1, 0.09, 0.06)], True, swing=55)
+        coverts(h, WRIST, TIP - 0.01, [(0.7, 0.14, 0.075), (0.25, 0.12, 0.07)], False, swing=55)
+        yl, yt, z, th = table(SEC, WRIST + 0.02)                               # alula, the "thumb"
+        feather(h, flight, flight_tip, (sx * (WRIST + 0.01), yl + 0.01, z + 0.006), (sx * 1, 0.22, 0), Z, 0.15, 0.045)
+        h.finish(origin=(sx * WRIST, SEC[3][1], SEC[3][3]), parent=wing_ob)
+
+    # ---- legs: feathered "trousers", bare yellow feet and black talons
+    for sx, side in ((1, "L"), (-1, "R")):
+        leg = Part("leg_" + side)
+        leg.sphere(skin, loc=(sx * 0.08, 0.125, -0.115), scale=(0.058, 0.075, 0.095), rot=(-20, 0, 0), segs=12, rings=8)
+        samples = leg.sample_surface(44, rng)
+        ankle = Vector((sx * 0.088, 0.175, -0.265))
+        seg(leg, yellow, (sx * 0.084, 0.145, -0.18), ankle, 0.021, 0.017)
+        leg.sphere(yellow, loc=tuple(ankle), scale=0.023, segs=8, rings=6)
+        toes = [(a, 0.088, 1.0) for a in (-34, 0, 34)] + [(180, 0.05, 1.25)]       # three forward and the hallux
+        for a, reach, claw in toes:
+            f = Vector((math.sin(math.radians(a)), -math.cos(math.radians(a)), 0))
+            across = f.cross(Z)
+            end = ankle + f * reach - Z * 0.022
+            tube(leg, yellow, [ankle, ankle + f * (reach * 0.5) - Z * 0.004, end],
+                 [(0.012, 0.011), (0.011, 0.01), (0.009, 0.009)], around=6, side=across)
+            leg.sphere(yellow, loc=tuple(ankle + f * (reach * 0.5) - Z * 0.004), scale=0.0125, segs=6, rings=4)   # knuckle
+            tube(leg, talon, [end, end + (f * 0.022 - Z * 0.02) * claw, end + (f * 0.024 - Z * 0.046) * claw,
+                              end + (f * 0.012 - Z * 0.064) * claw],
+                 [(0.0085, 0.0085), (0.007, 0.007), (0.004, 0.004), (0.001, 0.001)], around=5, side=across)
+        plumage(leg, samples, brown_coat, (0.08, 0.12), (0.05, 0.065), flow=(0, 0.45, -1), lift=0.3, stations=SMALL)
+        leg.finish(origin=(sx * 0.075, 0.1, -0.07), parent=root)
+
+    # ---- tail: a white fan
+    tail = Part("tail")
+    for i in range(12):
+        f = i / 11
+        a = math.radians(-34 + 68 * f)
+        along = Vector((math.sin(a), math.cos(a), -0.03))
+        tilt = -0.16 if f < 0.5 else 0.16
+        feather(tail, white[1] if i % 2 else white[0], white[0],
+                Vector((math.sin(a) * 0.035, 0.3, 0.012 - abs(i - 5.5) * 0.003)), along, (tilt, 0, 1),
+                0.45 - 0.05 * abs(f - 0.5) * 2, 0.095, under=white_under, stations=(0.0, 0.3, 0.6, 0.82, 0.94))
+    for top in (True, False):                                                  # coverts over the quills
+        for i in range(7):
+            a = math.radians(-27 + 9 * i + rng.uniform(-4, 4))
+            along = Vector((math.sin(a), math.cos(a), 0.05 if top else -0.05))
+            feather(tail, crng.choice(white) if top else white_under, white[0] if top else white[1],
+                    Vector((math.sin(a) * 0.05, 0.31, 0.02 if top else -0.004)),
+                    along, Z if top else -Z, rng.uniform(0.15, 0.2), 0.075, thick=0.009, closed=False,
+                    stations=CONTOUR)
+    tail.finish(origin=(0, 0.32, 0.0), parent=root)
+    return vertex_colours(root)
 
 
 def register(asset):
