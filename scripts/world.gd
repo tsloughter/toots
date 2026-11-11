@@ -8,13 +8,13 @@ var ledges: Array[StaticBody3D] = []     ## one-way platforms, managed by main.g
 var kill_y := -20.0
 var min_x := -14.0
 
-var _cache := {}
+static var _cache := {}         ## loaded models, shared with the map
 var _rng := RandomNumberGenerator.new()
 var _clouds: Array[Node3D] = []
 var _snow: StandardMaterial3D
 
 
-func model(model_name: String) -> Node3D:
+static func model(model_name: String) -> Node3D:
 	if not _cache.has(model_name):
 		_cache[model_name] = load("res://models/%s.glb" % model_name)
 		# the materials belong to the model, so setting them up on one copy does for all
@@ -24,7 +24,7 @@ func model(model_name: String) -> Node3D:
 	return _cache[model_name].instantiate()
 
 
-func _use_paint(node: Node) -> void:
+static func _use_paint(node: Node) -> void:
 	## Some models carry their colours on their vertices (see vertex_colours in
 	## blender/lib.py), which the importer doesn't always switch on.
 	if node is MeshInstance3D and node.mesh:
@@ -77,7 +77,7 @@ func _process(delta: float) -> void:
 
 
 # ------------------------------------------------------------------ sky
-func _build_environment() -> void:
+static func sky_environment() -> Environment:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color("2a69c2")
 	sky_mat.sky_horizon_color = Color("c2def4")
@@ -101,8 +101,12 @@ func _build_environment() -> void:
 	env.fog_depth_end = 720.0
 	env.fog_density = 0.9
 	env.fog_sky_affect = 0.0
+	return env
+
+
+func _build_environment() -> void:
 	var we := WorldEnvironment.new()
-	we.environment = env
+	we.environment = sky_environment()
 	add_child(we)
 
 	var sun := DirectionalLight3D.new()

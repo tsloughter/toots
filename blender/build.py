@@ -29,9 +29,11 @@ def _hero():
 
 import critters  # noqa: E402
 import scenery  # noqa: E402
+import bolter  # noqa: E402
 
 critters.register(asset)
 scenery.register(asset)
+bolter.register(asset)
 
 
 def main():

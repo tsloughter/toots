@@ -1,12 +1,10 @@
 extends Node
-## Autoload: one-shot sound effects, the music loop, and a couple of flags
-## that need to survive a scene reload.
+## Autoload: one-shot sound effects and the music loop.
 
 const NAMES := ["jump", "stomp", "berry", "beans", "hurt", "land", "checkpoint", "lose", "win",
 		"toot", "fart_a", "fart_b", "fart_c", "fart_win"]
 
 var streams := {}
-var skip_title := false
 var _voices: Array[AudioStreamPlayer] = []
 var _next := 0
 var _music: AudioStreamPlayer

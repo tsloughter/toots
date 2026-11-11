@@ -81,7 +81,7 @@ func _ready() -> void:
 	_arm_r = _model.find_child("arm_R", true, false)
 	_leg_l = _model.find_child("leg_L", true, false)
 	_leg_r = _model.find_child("leg_R", true, false)
-	_add_fur_rim(_model)
+	add_fur_rim(_model)
 
 	# the business end
 	var butt := Node3D.new()
@@ -98,7 +98,7 @@ func _ready() -> void:
 	_pivot.rotation.y = deg_to_rad(35.0)
 
 
-func _add_fur_rim(node: Node) -> void:
+static func add_fur_rim(node: Node) -> void:
 	# a soft rim light keeps a black monster readable against dark rock
 	if node is MeshInstance3D and node.mesh:
 		for i in node.mesh.get_surface_count():
@@ -108,7 +108,7 @@ func _add_fur_rim(node: Node) -> void:
 				m.rim = 0.55
 				m.rim_tint = 0.25
 	for c in node.get_children():
-		_add_fur_rim(c)
+		add_fur_rim(c)
 
 
 func _make_cloud(amount: int, lifetime: float, burst: bool) -> CPUParticles3D:

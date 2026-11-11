@@ -12,6 +12,13 @@ jumps, and when a jump isn't enough he farts his way a little higher.
 
 (or open the folder in the Godot editor and press F5)
 
+The game opens on the trail map and comes back to it after every level. Toots
+stands on a circle; Enter (or Space, or A on a gamepad) plays that level, and
+the arrow keys walk the trail to the next one once it is open. The trail ends
+high on the biggest mountain, where the Slide-Rock Bolter is waiting with its
+tail hooked over the summit. Only the first level is built so far, so for now
+the rest of the trail stays closed.
+
 | Action            | Keyboard                              | Gamepad        |
 |-------------------|---------------------------------------|----------------|
 | Run               | A / D or arrow keys                   | stick / d-pad  |
@@ -31,18 +38,25 @@ bald eagles (stomp them, if you can get above one) and porcupines (do NOT stomp)
 
 ## Layout
 
-    scenes/main.tscn     one node; everything else is built in code
+    scenes/map.tscn      the trail map, and the scene the game starts in
+    scenes/main.tscn     a level. Both are one node; everything else is built in code
+    scripts/map.gd       the map: where the levels and mountains are, Toots, the bolter
+    scripts/map_terrain.gd   the map's ground, and the trail laid over it
+    scripts/game.gd      key bindings, and what Toots has cleared so far
     scripts/level.gd     the level: ground, ledges, enemies, pickups, hints
     scripts/player.gd    movement, fart flight, gas, cloud particles, animation
     scripts/enemy.gd     critter behaviour
     scripts/world.gd     sky, haze, mountain backdrop, level geometry
-    scripts/main.gd      game flow, camera, pickups, checkpoints, UI
+    scripts/main.gd      the level's flow, camera, pickups, checkpoints, UI
     scripts/hud.gd       hearts / berries / gas gauge
     models/*.glb         exported from Blender
     audio/*.wav          synthesized by tools/make_sounds.py
     blender/             the scripts that build every model
 
 To change the level, edit the tables at the top of `scripts/level.gd`.
+To move the circles, the trail or the mountains on the map, edit the tables at
+the top of `scripts/map.gd`; a level's circle opens once it has a `scene` and
+the level before it has been cleared.
 To tune how Toots moves (jump height, fart duration...), edit the constants at
 the top of `scripts/player.gd`.
 
@@ -97,7 +111,10 @@ The icon is a Blender render of Toots; `tools/make_icon.sh` rebuilds it.
 
     flatpak run org.godotengine.Godot --path . -- --shots="$PWD/.shots" --start-x=56 --secs=6
 
-plays the game with canned input, saves a screenshot every half second and
-prints Toots's state, then quits. `--moves=run,jump,fart` picks the inputs.
+skips the map, plays the level with canned input, saves a screenshot every half
+second and prints Toots's state, then quits. `--moves=run,jump,fart` picks the
+inputs. `--moves=map` stays on the map instead; add `right` to try walking on
+along the trail, `enter` to play the level from there and `win` to be dropped on
+its summit and sent back to the map.
 `--every=0.1` takes the screenshots more often, which helps when checking an
 animation (add Godot's own `--time-scale 0.3` before `--path` for slow motion).

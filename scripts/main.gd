@@ -1,6 +1,7 @@
 extends Node3D
-## Game flow: builds the world, spawns Toots and the wildlife, runs the
-## camera, pickups, checkpoints, HUD and the title / win / game-over states.
+## A level: builds the world, spawns Toots and the wildlife, runs the camera,
+## pickups, checkpoints, HUD and the win / game-over states. It is entered from
+## the map (map.gd) and goes back there when it ends.
 
 const Level := preload("res://scripts/level.gd")
 const World := preload("res://scripts/world.gd")
@@ -9,14 +10,12 @@ const EnemyScript := preload("res://scripts/enemy.gd")
 const HudScript := preload("res://scripts/hud.gd")
 
 const CAM_DISTANCE := 17.0
-## The biggest window that still gets 4x MSAA: a little over 1920 x 1080.
-const MSAA_MAX_PIXELS := 2_400_000
 
 var world: World
 var player: PlayerScript
 var camera: Camera3D
 var hud: HudScript
-var state := "title"            # title | play | win | over
+var state := "play"             # play | win | over
 var berries := 0
 var elapsed := 0.0
 var checkpoint := Vector3.ZERO
@@ -34,11 +33,9 @@ var _prompt: Label
 var _hint: Label
 var _shade: ColorRect
 var _poof_mat: ShaderMaterial
-var _restarting := false
 
 
 func _ready() -> void:
-	_setup_input()
 	# Physics interpolation is on (project settings) so Toots and the critters,
 	# which move on the physics tick, stay smooth on displays faster than 60 Hz.
 	# The scenery never moves and the pickups, clouds and camera are animated
@@ -67,49 +64,16 @@ func _ready() -> void:
 	camera.position = Vector3(checkpoint.x + 2.0, checkpoint.y + 2.6, CAM_DISTANCE)
 	add_child(camera)
 	camera.make_current()
-	get_window().size_changed.connect(_fit_antialiasing)
-	_fit_antialiasing()
 
 	_poof_mat = ShaderMaterial.new()
 	_poof_mat.shader = load("res://shaders/puff.gdshader")
 	_spawn_things()
 	_build_ui()
 
-	if Sfx.skip_title:
-		_start_play()
-	else:
-		_show_message("TOOTS", "Monster of the Rockies", "Press SPACE to start")
+	_start_play()
 	Sfx.start_music()
 	if not OS.get_cmdline_user_args().is_empty():
 		add_child(load("res://scripts/autoplay.gd").new())
-
-
-func _setup_input() -> void:
-	_bind("move_left", [KEY_A, KEY_LEFT], [JOY_BUTTON_DPAD_LEFT], JOY_AXIS_LEFT_X, -1.0)
-	_bind("move_right", [KEY_D, KEY_RIGHT], [JOY_BUTTON_DPAD_RIGHT], JOY_AXIS_LEFT_X, 1.0)
-	_bind("jump", [KEY_SPACE, KEY_W, KEY_UP, KEY_Z], [JOY_BUTTON_A])
-	_bind("fart", [KEY_SHIFT, KEY_X, KEY_F], [JOY_BUTTON_X, JOY_BUTTON_RIGHT_SHOULDER])
-	_bind("restart", [KEY_R], [JOY_BUTTON_BACK])
-	_bind("music", [KEY_M], [])
-
-
-func _bind(action: String, keys: Array, buttons: Array, axis := -1, axis_value := 0.0) -> void:
-	if InputMap.has_action(action):
-		return
-	InputMap.add_action(action, 0.4)
-	for k in keys:
-		var e := InputEventKey.new()
-		e.physical_keycode = k
-		InputMap.action_add_event(action, e)
-	for b in buttons:
-		var e := InputEventJoypadButton.new()
-		e.button_index = b
-		InputMap.action_add_event(action, e)
-	if axis >= 0:
-		var e := InputEventJoypadMotion.new()
-		e.axis = axis
-		e.axis_value = axis_value
-		InputMap.action_add_event(action, e)
 
 
 # ------------------------------------------------------------------ setup
@@ -148,39 +112,20 @@ func _build_ui() -> void:
 	hud = HudScript.new()
 	hud.berries_total = _berries.size()
 	layer.add_child(hud)
-	_title = _label(layer, 120, Color("fff6d8"), 24)
+	_title = Game.label(layer, 120, Color("fff6d8"), 24)
 	_title.offset_top = -320
 	_title.offset_bottom = -150
-	_subtitle = _label(layer, 36, Color.WHITE, 10)
+	_subtitle = Game.label(layer, 36, Color.WHITE, 10)
 	_subtitle.offset_top = -150
 	_subtitle.offset_bottom = -95
-	_prompt = _label(layer, 32, Color("ffe9a8"), 10)
+	_prompt = Game.label(layer, 32, Color("ffe9a8"), 10)
 	_prompt.offset_top = 150
 	_prompt.offset_bottom = 210
-	_hint = _label(layer, 27, Color.WHITE, 9)
+	_hint = Game.label(layer, 27, Color.WHITE, 9)
 	_hint.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -92
 	_hint.offset_bottom = -44
 	_hint.modulate.a = 0.0
-
-
-func _label(parent: Node, size: int, color: Color, outline: int) -> Label:
-	var l := Label.new()
-	var s := LabelSettings.new()
-	s.font_size = size
-	s.font_color = color
-	s.outline_size = outline
-	s.outline_color = Color(0.05, 0.07, 0.1)
-	s.shadow_size = 6
-	s.shadow_color = Color(0, 0, 0, 0.35)
-	s.shadow_offset = Vector2(0, 4)
-	l.label_settings = s
-	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	l.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	l.set_anchors_preset(Control.PRESET_HCENTER_WIDE)
-	l.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	parent.add_child(l)
-	return l
 
 
 func _show_message(title: String, subtitle: String, prompt: String) -> void:
@@ -209,16 +154,16 @@ func _process(delta: float) -> void:
 	if Input.is_action_just_pressed("music"):
 		Sfx.toggle_music()
 	match state:
-		"title":
-			if Input.is_action_just_pressed("jump"):
-				_start_play()
 		"play":
 			elapsed += delta
 			if Input.is_action_just_pressed("restart"):
 				_restart()
 		"win", "over":
-			if _state_time > 1.2 and (Input.is_action_just_pressed("jump") or Input.is_action_just_pressed("restart")):
-				_restart()
+			if _state_time > 1.2:
+				if Input.is_action_just_pressed("restart"):
+					_restart()
+				elif Input.is_action_just_pressed("jump") or Input.is_action_just_pressed("confirm"):
+					Game.go(Game.MAP)
 
 	_update_pickups(delta)
 	_update_camera(delta)
@@ -300,19 +245,6 @@ func _light_marker(post: Node3D) -> void:
 	_poof(post.position + Vector3(0, 1.6, 0.4), Color(1.0, 0.9, 0.5), 8)
 
 
-## 4x MSAA suits all the thin needles and feathers best, but what it costs grows
-## with the window: full screen at 2880 x 1800 on an integrated GPU it took
-## longer than the rest of the frame put together (27 ms a frame, against 13 ms
-## with FXAA), and with pixels that small the two are hard to tell apart. So a
-## big window gets FXAA instead. (The MSAA setting in project.godot only applies
-## until this first runs.)
-func _fit_antialiasing() -> void:
-	var window := get_window()
-	var big := window.size.x * window.size.y > MSAA_MAX_PIXELS
-	window.msaa_3d = Viewport.MSAA_DISABLED if big else Viewport.MSAA_4X
-	window.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA if big else Viewport.SCREEN_SPACE_AA_DISABLED
-
-
 func _update_camera(delta: float) -> void:
 	# follow where Toots is drawn this frame, not where the last physics tick left him
 	var pp := player.get_global_transform_interpolated().origin
@@ -360,7 +292,7 @@ func _game_over() -> void:
 	_state_time = 0.0
 	player.control_enabled = false
 	Sfx.play("lose", -3.0)
-	_show_message("PFFFT.", "Toots ran out of puff.", "Press SPACE to try again")
+	_show_message("PFFFT.", "Toots ran out of puff.", "Press R to try again, or SPACE for the map")
 
 
 func _win() -> void:
@@ -369,19 +301,14 @@ func _win() -> void:
 	player.victory_toot()
 	Sfx.play("win", -3.0)
 	var secs := int(elapsed)
+	Game.record_win(berries, _berries.size(), secs)
 	_show_message("SUMMIT!", "Huckleberries: %d / %d      Time: %d:%02d" % [berries, _berries.size(), secs / 60, secs % 60],
-			"Press SPACE to climb again")
+			"Press SPACE for the map")
 	_shade.visible = false
 
 
 func _restart() -> void:
-	# Deferred: reloading on the spot pulls this scene out of the tree while
-	# the rest of this frame's _process still wants to read positions from it.
-	if _restarting:
-		return
-	_restarting = true
-	Sfx.skip_title = true
-	get_tree().reload_current_scene.call_deferred()
+	Game.go(scene_file_path)
 
 
 func _poof(at: Vector3, color: Color, amount: int) -> void:
