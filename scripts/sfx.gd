@@ -2,7 +2,8 @@ extends Node
 ## Autoload: one-shot sound effects and the music loop.
 
 const NAMES := ["jump", "stomp", "berry", "beans", "hurt", "land", "checkpoint", "lose", "win",
-		"toot", "fart_a", "fart_b", "fart_c", "fart_win"]
+		"toot", "fart_a", "fart_b", "fart_c", "fart_win",
+		"splash", "crumble", "smash", "rumble", "roar", "screech", "throw", "pie", "pepper"]
 
 var streams := {}
 var _voices: Array[AudioStreamPlayer] = []

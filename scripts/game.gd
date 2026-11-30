@@ -11,6 +11,9 @@ var level := 0                  ## the circle Toots stands on, and the level bei
 var cleared := {}               ## level -> {berries, total, secs}: the best run of each
 var fresh_win := false          ## set by a win, for the map to cheer about once
 var map_terrain: RefCounted     ## built on the first visit to the map and kept; see map_terrain.gd
+## Set when Toots runs out of hearts and tries again: the level starts over
+## from the last signpost he reached, with the clock still running.
+var resume := {}                ## {level, checkpoint, secs}, or empty
 
 var _leaving := false
 

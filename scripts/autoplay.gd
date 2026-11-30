@@ -1,15 +1,17 @@
 extends Node
 ## Dev helper, only active when the game is launched with user arguments:
 ##
-##   godot --path . -- --shots=/abs/dir [--start-x=60] [--secs=6] [--moves=run,jump,fart] [--every=0.5]
+##   godot --path . -- --shots=/abs/dir [--level=1] [--start-x=60] [--secs=6] [--moves=run,jump,fart] [--every=0.5]
 ##
-## It skips the map, plays the level with scripted input and saves a screenshot
+## It skips the map, plays the level (the first, or --level) with scripted input and saves a screenshot
 ## every half second (or every --every seconds), then quits. Handy for checking
 ## the game without playing it.
 ##
 ## Some moves are about the map instead: "map" stays on it rather than skipping
 ## it, "right" then tries to walk on along the trail and "enter" plays the level
 ## Toots is standing on. "win" drops him on the summit and goes back to the map.
+## "bot" plays the whole level instead, along the route tools/check_levels.gd
+## wrote with --plan (see bot.gd), and needs no --shots.
 
 static var _t := 0.0             ## these carry on from the map into a level and back
 static var _shot := 0
@@ -30,12 +32,15 @@ var _drop_on: Node3D
 
 
 static func skips_map() -> bool:
-	## True once, at the start of a run that hasn't asked for the map.
+	## True once, at the start of a run that hasn't asked for the map. Sets
+	## Game.level to the level that was asked for.
 	var shots := false
 	var wants := false
 	for a in OS.get_cmdline_user_args():
-		shots = shots or a.begins_with("--shots=")
+		shots = shots or a.begins_with("--shots=") or (a.begins_with("--moves=") and a.contains("bot"))
 		wants = wants or (a.begins_with("--moves=") and a.contains("map"))
+		if a.begins_with("--level="):
+			Game.level = int(a.trim_prefix("--level=")) - 1
 	if not shots or wants or _skipped:
 		return false
 	_skipped = true
@@ -54,29 +59,36 @@ func _ready() -> void:
 			_moves = a.trim_prefix("--moves=")
 		elif a.begins_with("--every="):
 			_every = maxf(float(a.trim_prefix("--every=")), 0.02)
-	if _dir == "":
-		queue_free()
-		return
-	DirAccess.make_dir_recursive_absolute(_dir)
-	process_priority = -10        # run before the scene's script so it sees our key presses this frame
 	_main = get_parent()
 	_on_map = _main.has_method("try_move")
+	if _moves.contains("bot") and not _on_map:
+		# plays the whole level along the checker's route: see bot.gd
+		_secs = 1e9
+		_main.add_child.call_deferred(load("res://scripts/bot.gd").new())
+	elif _dir == "":
+		queue_free()
+		return
+	if _dir != "":
+		DirAccess.make_dir_recursive_absolute(_dir)
+	process_priority = -10        # run before the scene's script so it sees our key presses this frame
 
 
 func _process(delta: float) -> void:
-	if _dir == "":
-		return
 	_t += delta
 	_here += delta
+	var bot := _moves.contains("bot")
 	if _on_map:
 		_play_map()
-	else:
+	elif not bot:
 		_play_level()
 	if _t >= _next_shot and _t <= _secs:
 		_next_shot += _every
-		get_viewport().get_texture().get_image().save_png("%s/shot_%02d.png" % [_dir, _shot])
+		if _dir != "":
+			get_viewport().get_texture().get_image().save_png("%s/shot_%02d.png" % [_dir, _shot])
 		_shot += 1
-		if _on_map:
+		if bot:
+			pass
+		elif _on_map:
 			print("AUTOPLAY t=%.1f map level=%d cleared=%s state=%s" % [_t, Game.level, Game.cleared.keys(),
 					_main.state])
 		else:
@@ -101,9 +113,11 @@ func _play_map() -> void:
 func _play_level() -> void:
 	if _once("start", 0.9) and not is_nan(_start_x):
 		var y := 0.0
-		for seg in _main.Level.GROUND:
+		for seg in _main.level.ground:
 			if _start_x >= seg[0] and _start_x <= seg[1]:
 				y = seg[2]
+		if _moves.contains("high"):
+			y += 6.0
 		if _moves.contains("drop"):
 			# land on the head of whichever critter is nearest
 			var best := 1e9
@@ -115,7 +129,7 @@ func _play_level() -> void:
 		_put_player(Vector2(_start_x, y))
 	if _moves.contains("win"):
 		if _once("win", 1.5):
-			_put_player(_main.Level.GOAL)
+			_put_player(_main.level.goal)
 		if _main.state == "win" and _main._state_time > 1.5 and _once("leave", 0.0):
 			_tap("confirm")
 		return

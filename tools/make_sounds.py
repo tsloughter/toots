@@ -1,21 +1,31 @@
 #!/usr/bin/env python3
 """Synthesize every sound in the game (pure stdlib, no samples needed).
 
-    python3 tools/make_sounds.py
+    python3 tools/make_sounds.py [names...]
 
-Writes 16-bit mono WAVs into audio/.
+Writes 16-bit mono WAVs into audio/: all of them, or just the ones named.
 """
 import math
 import os
 import random
 import struct
+import sys
 import wave
 
 SR = 44100
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "audio")
 
 
+ONLY = set(sys.argv[1:])
+
+
+def wanted(name):
+    return not ONLY or name in ONLY
+
+
 def save(name, samples, sr=SR, peak=0.9):
+    if not wanted(name):
+        return
     m = max(1e-9, max(abs(s) for s in samples))
     data = b"".join(struct.pack("<h", int(max(-1.0, min(1.0, s / m * peak)) * 32767)) for s in samples)
     os.makedirs(OUT, exist_ok=True)
@@ -239,7 +249,39 @@ def main():
     save("win", mix(*([(tone(d + 0.08, hz(n), hz(n), "square", release=0.08), t, 1.0) for n, t, d in fan] +
                       [(tone(d + 0.08, hz(n) / 2, hz(n) / 2, "triangle", release=0.08), t, 0.9) for n, t, d in fan])),
          peak=0.5)
-    music()
+    # the creek, the cliffs and the rest of the trail
+    save("splash", mix((decay(bandpass(noise(0.45, 11), 1100, 0.8), 9), 0, 1.0),
+                       (decay(highpass(noise(0.3, 12), 3000), 14), 0.02, 0.35),
+                       (tone(0.2, 520, 170, "sine", release=0.08, curve=0.6), 0.0, 0.5)), peak=0.6)
+    crackle = [v if abs(v) > 0.93 else 0.0 for v in noise(0.5, 13)]
+    save("crumble", mix((decay(lowpass(noise(0.5, 14), 420), 5), 0, 1.0),
+                        (decay(lowpass(crackle, 3500), 4), 0, 0.9)), peak=0.6)
+    save("smash", mix((decay(tone(0.3, 130, 42, "sine", release=0.1), 9), 0, 1.0),
+                      (decay(lowpass(noise(0.35, 15), 1800), 11), 0, 0.8),
+                      (decay(lowpass([v if abs(v) > 0.95 else 0.0 for v in noise(0.4, 16)], 4000), 7), 0.03, 0.6)),
+         peak=0.75)
+    low = lowpass(lowpass(noise(2.4, 17), 110), 110)
+    swell = env(len(low), 1.3, 0.5)
+    save("rumble", [v * g * (0.75 + 0.25 * math.sin(i / SR * 2 * math.pi * 11)) for i, (v, g) in
+                    enumerate(zip(low, swell))], peak=0.85)
+    growl = fart(1.3, 70, 44, seed=21, rasp=0.9, sputter=0.02, wobble=0.2)
+    save("roar", mix((growl, 0, 1.0),
+                     (tone(1.3, 96, 60, "saw", attack=0.08, release=0.4, vib=0.05), 0, 0.5),
+                     ([v * g for v, g in zip(bandpass(noise(1.3, 22), 700, 1.2), env(int(1.3 * SR), 0.1, 0.6))], 0, 0.35)),
+         peak=0.85)
+    save("screech", mix((tone(0.42, 2900, 1750, "saw", attack=0.01, release=0.15, curve=0.5, vib=0.06), 0, 1.0),
+                        (tone(0.42, 4350, 2600, "triangle", attack=0.01, release=0.15, curve=0.5, vib=0.06), 0, 0.4)),
+         peak=0.4)
+    whoosh = bandpass(noise(0.16, 23), 2400, 1.5)
+    save("throw", [v * g for v, g in zip(whoosh, env(len(whoosh), 0.05, 0.09))], peak=0.4)
+    save("pie", mix(*[(decay(tone(0.34, hz(n), hz(n), "triangle", release=0.12), 7), i * 0.08, 1.0)
+                      for i, n in enumerate(("E5", "G5", "B5", "E6"))]), peak=0.5)
+    sizzle = highpass(noise(0.6, 24), 4500)
+    save("pepper", mix((tone(0.5, 220, 990, "saw", attack=0.01, release=0.12, curve=1.6, vib=0.04), 0, 1.0),
+                       (tone(0.5, 330, 1485, "square", attack=0.01, release=0.12, curve=1.6), 0, 0.3),
+                       ([v * g for v, g in zip(sizzle, env(len(sizzle), 0.2, 0.3))], 0, 0.3)), peak=0.5)
+    if wanted("music"):
+        music()
 
 
 if __name__ == "__main__":

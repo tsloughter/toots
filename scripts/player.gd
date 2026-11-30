@@ -22,6 +22,9 @@ const MAX_HEARTS := 3
 const HEIGHT := 1.2
 const HALF_WIDTH := 0.38
 const MODEL_SCALE := 1.12
+const HOT_TIME := 8.0            ## seconds a chili pepper lasts
+const ICE_ACCEL := 13.0          ## how slowly he gets going on ice, and
+const ICE_FRICTION := 3.5        ## how slowly he stops
 
 var gas := 1.0
 var hearts := MAX_HEARTS
@@ -30,6 +33,9 @@ var farting := false
 var control_enabled := false
 var invuln := 0.0
 var min_x := -1000.0
+var wind := Vector2.ZERO         ## the moving air he is in, set by the level every tick
+var slippery := false            ## standing on ice
+var hot := 0.0                   ## seconds of chili pepper left
 
 var _coyote := 0.0
 var _buffer := 0.0
@@ -54,6 +60,9 @@ var _cloud: CPUParticles3D
 var _burst: CPUParticles3D
 var _fart_audio: AudioStreamPlayer
 var _fart_fade: Tween
+var _glow: StandardMaterial3D    ## laid over his fur while he is red-hot
+var _glowing := false
+var _sparks: CPUParticles3D
 
 
 func _ready() -> void:
@@ -92,10 +101,25 @@ func _ready() -> void:
 	_burst = _make_cloud(18, 0.9, true)
 	butt.add_child(_burst)
 
+	_glow = StandardMaterial3D.new()
+	_glow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_glow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_glow.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_glow.albedo_color = Color(1.0, 0.3, 0.05, 0.6)
+	_sparks = _make_sparks()
+	_tilt.add_child(_sparks)
+
 	_fart_audio = AudioStreamPlayer.new()
 	_fart_audio.add_to_group("game_audio")
 	add_child(_fart_audio)
 	_pivot.rotation.y = deg_to_rad(35.0)
+
+
+func _overlay(node: Node, material: Material) -> void:
+	if node is GeometryInstance3D:
+		node.material_overlay = material
+	for c in node.get_children():
+		_overlay(c, material)
 
 
 static func add_fur_rim(node: Node) -> void:
@@ -152,6 +176,38 @@ func _make_cloud(amount: int, lifetime: float, burst: bool) -> CPUParticles3D:
 	return p
 
 
+func _make_sparks() -> CPUParticles3D:
+	var p := CPUParticles3D.new()
+	p.emitting = false
+	p.amount = 26
+	p.lifetime = 0.5
+	p.local_coords = false
+	var mesh := SphereMesh.new()
+	mesh.radius = 0.09
+	mesh.height = 0.18
+	mesh.radial_segments = 6
+	mesh.rings = 3
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mesh.material = mat
+	p.mesh = mesh
+	p.position = Vector3(0, 0.6, 0)
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.5
+	p.direction = Vector3.UP
+	p.spread = 40.0
+	p.initial_velocity_min = 1.0
+	p.initial_velocity_max = 2.6
+	p.gravity = Vector3(0, 3.0, 0)
+	var ramp := Gradient.new()
+	ramp.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	ramp.colors = PackedColorArray([Color(1.0, 0.95, 0.5, 1.0), Color(1.0, 0.45, 0.1, 0.9), Color(0.8, 0.1, 0.0, 0.0)])
+	p.color_ramp = ramp
+	return p
+
+
 # ------------------------------------------------------------------ physics
 func _physics_process(delta: float) -> void:
 	var dir := 0.0
@@ -167,6 +223,7 @@ func _physics_process(delta: float) -> void:
 		fart_pressed = Input.is_action_just_pressed("fart")
 	_hurt_lock = maxf(0.0, _hurt_lock - delta)
 	invuln = maxf(0.0, invuln - delta)
+	hot = maxf(0.0, hot - delta)
 
 	var on_floor := is_on_floor()
 	_coyote = COYOTE_TIME if on_floor else _coyote - delta
@@ -175,11 +232,16 @@ func _physics_process(delta: float) -> void:
 	# run
 	if _hurt_lock <= 0.0:
 		var accel := AIR_ACCEL
-		if on_floor:
+		if on_floor and slippery:
+			accel = ICE_ACCEL if absf(dir) > 0.01 else ICE_FRICTION
+		elif on_floor:
 			accel = ACCEL if absf(dir) > 0.01 else FRICTION
 		elif absf(dir) < 0.01:
 			accel = AIR_ACCEL * 0.35
-		velocity.x = move_toward(velocity.x, dir * SPEED * (1.1 if farting else 1.0), accel * delta)
+		var pace := SPEED * (1.1 if farting else 1.0) * (1.12 if hot > 0.0 else 1.0)
+		# a wind carries him along in the air; with his feet down he can lean into most of it
+		var drift := wind.x * (0.3 if on_floor else 1.0)
+		velocity.x = move_toward(velocity.x, dir * pace + drift, accel * delta)
 		if absf(dir) > 0.01:
 			facing = signf(dir)
 
@@ -228,7 +290,14 @@ func _physics_process(delta: float) -> void:
 			_burst.amount = 5
 			_burst.restart()
 
-	if not farting and not on_floor:
+	if wind.y > 0.0 and not farting:
+		# a thermal: the rising air takes him up with it, off the ground too, no gas needed
+		if velocity.y < wind.y:
+			velocity.y = move_toward(velocity.y, wind.y, 46.0 * delta)
+		else:
+			velocity.y = maxf(velocity.y - GRAVITY * delta, wind.y)
+		_jumping = false
+	elif not farting and not on_floor:
 		velocity.y = maxf(velocity.y - GRAVITY * delta, -MAX_FALL)
 
 	# gas comes back on solid ground
@@ -284,8 +353,9 @@ func bounce() -> void:
 	gas = minf(1.0, gas + 0.4)
 
 
-func hurt(from_x: float) -> bool:
-	if invuln > 0.0 or hearts <= 0:
+func hurt(from_x: float, force := false) -> bool:
+	## force: something not even a chili pepper gets him past.
+	if invuln > 0.0 or hearts <= 0 or (hot > 0.0 and not force):
 		return false
 	hearts -= 1
 	invuln = 1.6
@@ -303,6 +373,19 @@ func hurt(from_x: float) -> bool:
 func refill() -> void:
 	gas = 1.0
 	_empty_tooted = false
+
+
+func heal() -> bool:
+	if hearts >= MAX_HEARTS:
+		return false
+	hearts += 1
+	_squash = 1.2
+	return true
+
+
+func ignite() -> void:
+	hot = HOT_TIME
+	_squash = 1.3
 
 
 func respawn(at: Vector3) -> void:
@@ -383,6 +466,14 @@ func _process(delta: float) -> void:
 	_squash = lerpf(_squash, 1.0, 1.0 - exp(-10.0 * delta))
 	var wide := 1.0 / sqrt(_squash)
 	_tilt.scale = Vector3(wide, _squash, wide)
+
+	# red-hot: glowing, and flickering as it wears off
+	var glowing := hot > 0.0 and (hot > 1.6 or fmod(hot, 0.2) < 0.12)
+	if glowing != _glowing:
+		_glowing = glowing
+		_overlay(_model, _glow if glowing else null)
+	_sparks.emitting = hot > 0.0
+	_glow.albedo_color.a = 0.5 + 0.2 * sin(_time * 18.0)
 
 	# blink while invulnerable
 	_pivot.visible = invuln <= 0.0 or fmod(invuln, 0.16) < 0.09 or hearts <= 0

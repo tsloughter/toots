@@ -3,6 +3,8 @@ extends Node3D
 ## resolved with simple box overlap against the player (no physics bodies).
 
 signal defeated(enemy: Node3D)
+signal splashed(at: Vector3)                    ## a trout broke the surface
+signal threw(from: Vector3, velocity: Vector3)  ## a squirrel let go of a pine cone
 
 const PlayerScript := preload("res://scripts/player.gd")
 
@@ -11,6 +13,11 @@ const DEFS := {
 	"ram": {"speed": 1.4, "hw": 0.68, "h": 1.3, "stomp": true, "scale": 1.0, "charge": 9.0},
 	"porcupine": {"speed": 0.9, "hw": 0.5, "h": 0.75, "stomp": false, "scale": 1.15},
 	"eagle": {"speed": 4.2, "hw": 0.75, "h": 0.5, "stomp": true, "scale": 1.3, "fly": true},
+	# a golden eagle: slower along its beat, but it stoops on Toots when he passes underneath
+	"diver": {"speed": 3.4, "hw": 0.75, "h": 0.5, "stomp": true, "scale": 1.2, "fly": true, "dive": true,
+			"model": "eagle", "tint": Color(1.0, 0.78, 0.42)},
+	"trout": {"speed": 0.0, "hw": 0.5, "h": 0.42, "stomp": true, "scale": 1.25, "leap": true},
+	"squirrel": {"speed": 0.0, "hw": 0.32, "h": 0.66, "stomp": true, "scale": 1.15, "throw": true},
 }
 
 ## Beaver joints in model space (see blender/critters.py): the hips it rocks
@@ -24,6 +31,17 @@ const PORCUPINE_ALARM := 4.5
 const PORCUPINE_HIP := 0.14
 ## How close Toots gets before an eagle stares at him and lowers its talons.
 const EAGLE_ALARM := 7.0
+## A diver stoops when Toots is this close along the trail and somewhere below it.
+const DIVE_REACH := 4.5
+const DIVE_SPEED := 13.0
+## A trout starts its leap this far under the surface, and falls this fast.
+const TROUT_DEPTH := 0.8
+const TROUT_GRAVITY := 17.0
+const TROUT_SPAN := 2.2
+## A squirrel's pine cone: how hard gravity pulls it and how long it waits between throws.
+const CONE_GRAVITY := 20.0
+const THROW_EVERY := 2.3
+const THROW_WINDUP := 0.45
 
 var kind := "beaver"
 var x_min := 0.0
@@ -65,6 +83,13 @@ var _look_to := 0.0             ## where the eagle's head is snapping round to
 var _nod_to := 0.1
 var _fall := Vector3.ZERO
 var _was_above := false         ## Toots's feet were above our head last tick
+var _home := Vector3.ZERO       ## where a trout or squirrel was put
+var _a := 0.0                   ## the two numbers after the position in the level's table,
+var _b := 0.0                   ## for the kinds that don't patrol between them
+var _drop := 0.0                ## how far below its beat a diver is
+var _dive_to := Vector3.ZERO
+var _in_air := false            ## a trout is out of the water
+var _arms: Array[Node3D] = []   ## the squirrel's: right, then left
 
 
 func setup(p_kind: String, pos: Vector3, p_min: float, p_max: float, p_player: PlayerScript) -> void:
@@ -75,11 +100,24 @@ func setup(p_kind: String, pos: Vector3, p_min: float, p_max: float, p_player: P
 	x_min = p_min
 	x_max = p_max
 	player = p_player
+	_home = pos
+	_a = p_min
+	_b = p_max
 	_t = randf() * 6.0
-	_model = load("res://models/%s.glb" % kind).instantiate()
+	_model = load("res://models/%s.glb" % _def.get("model", kind)).instantiate()
 	_model.scale = Vector3.ONE * _def.scale
 	_use_paint(_model)
+	if _def.has("tint"):
+		_tint(_model, _def.tint)
 	add_child(_model)
+	for n in ["arm_R", "arm_L"]:
+		var arm := _model.find_child(n, true, false) as Node3D
+		if arm:
+			_arms.append(arm)
+	if _def.has("leap"):
+		# leaps come round like clockwork, each trout on its own beat
+		_t = fposmod(pos.x * 0.41, maxf(_b, 0.5))
+		visible = false
 	for n in ["leg_FL", "leg_BR", "leg_FR", "leg_BL"]:
 		var leg := _model.find_child(n, true, false) as Node3D
 		if leg:
@@ -126,8 +164,16 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_state_t += delta
+	if _def.has("leap"):
+		_leap(delta)
+		return
+	if _def.has("throw"):
+		_sit_and_throw(delta)
+		return
 	var speed: float = _def.speed
-	if kind == "ram":
+	if _def.has("dive"):
+		speed = _diver_brain(speed, delta)
+	elif kind == "ram":
 		speed = _ram_brain(speed)
 	elif kind == "beaver":
 		# every so often a beaver stops and sits up to have a look around
@@ -177,6 +223,122 @@ func _ram_brain(walk_speed: float) -> float:
 				_set_state("walk")
 			return 0.0
 	return walk_speed
+
+
+## A golden eagle keeps to its beat until Toots passes below, hangs there a
+## moment with its talons out, then drops on where he was and climbs back.
+func _diver_brain(cruise: float, delta: float) -> float:
+	var gap := player.global_position - position
+	match _state:
+		"walk":
+			_drop = move_toward(_drop, 0.0, 5.0 * delta)
+			if player.control_enabled and _state_t > 1.6 and _drop > -0.2 and absf(gap.x) < DIVE_REACH \
+					and gap.y < -1.5 and gap.y > -9.0:
+				_dive_to = player.global_position + Vector3(0.0, 0.5, 0.0)
+				_dir = signf(gap.x) if absf(gap.x) > 0.3 else _dir
+				_set_state("aim")
+				Sfx.play("screech", -7.0, randf_range(0.95, 1.1))
+			return cruise
+		"aim":
+			if _state_t > 0.5:
+				_set_state("dive")
+			return 0.0
+		"dive":
+			_drop = move_toward(_drop, _dive_to.y - _base_y, DIVE_SPEED * delta)
+			if is_equal_approx(_drop, _dive_to.y - _base_y) or _state_t > 1.5:
+				_set_state("walk")
+			var dx := _dive_to.x - position.x
+			if absf(dx) < 0.3:
+				return 0.0
+			_dir = signf(dx)
+			return 6.0
+	return cruise
+
+
+## A trout waits under the water, then leaps in an arc, one way and then the
+## other. The ripple just before it comes up is the warning.
+func _leap(delta: float) -> void:
+	var v0 := sqrt(2.0 * TROUT_GRAVITY * (_a + TROUT_DEPTH))
+	var air := 2.0 * v0 / TROUT_GRAVITY
+	var period := maxf(_b, air + 0.6)
+	var before := fposmod(_t - delta, period)
+	var now := fposmod(_t, period)
+	var near := absf(player.global_position.x - _home.x) < 18.0
+	var surface := Vector3(_home.x, _home.y, 0.3)
+	if near and before < period - 0.45 and now >= period - 0.45:
+		splashed.emit(surface)                 # the ripple
+	if now < before:
+		_dir = -_dir
+	_in_air = now < air
+	visible = _in_air
+	if not _in_air:
+		position = _home + Vector3(0.0, -TROUT_DEPTH - 1.0, 0.0)
+		return
+	var u := now / air
+	var vy := v0 - TROUT_GRAVITY * now
+	var vx := _dir * TROUT_SPAN / air
+	var y := _home.y - TROUT_DEPTH + v0 * now - 0.5 * TROUT_GRAVITY * now * now
+	var was_under := position.y < _home.y
+	position = Vector3(_home.x + _dir * TROUT_SPAN * (u - 0.5), y, 0.0)
+	if near and was_under != (y < _home.y):
+		splashed.emit(Vector3(position.x, _home.y, 0.3))
+		Sfx.play("splash", -9.0, randf_range(1.1, 1.3))
+	_model.rotation.y = _dir * deg_to_rad(80.0)
+	rotation.z = _dir * atan2(vy, absf(vx) * 2.5)
+	if _tail:
+		_tail.rotation.y = sin(_t * 30.0) * 0.5
+	if _body:
+		_body.rotation.y = sin(_t * 30.0 + 1.5) * 0.12
+	if y > _home.y - 0.2:
+		_check_player()
+
+
+## A squirrel stays where it is, watches Toots, and pelts him with pine cones
+## for as long as he is in range. Its arm going back is the warning.
+func _sit_and_throw(delta: float) -> void:
+	var gap := player.global_position - position
+	if absf(gap.x) > 0.4:
+		_dir = signf(gap.x)
+	var in_range := player.control_enabled and player.hearts > 0 and player.global_position.x > _a \
+			and player.global_position.x < _b and absf(gap.y) < 9.0
+	match _state:
+		"walk":
+			if in_range and _state_t > THROW_EVERY:
+				_set_state("windup")
+		"windup":
+			if _state_t > THROW_WINDUP:
+				_set_state("walk")
+				var from := position + Vector3(_dir * 0.2, 0.7, 0.0)
+				var to := player.global_position + Vector3(0.0, 0.6, 0.0)
+				var secs := clampf(absf(to.x - from.x) / 9.0, 0.6, 1.4)
+				threw.emit(from, Vector3((to.x - from.x) / secs,
+						(to.y - from.y) / secs + 0.5 * CONE_GRAVITY * secs, 0.0))
+				Sfx.play("throw", -8.0, randf_range(0.95, 1.15))
+	var winding := _state == "windup"
+	var yaw := _dir * deg_to_rad(55.0)
+	_model.rotation.y = lerp_angle(_model.rotation.y, yaw, 1.0 - exp(-12.0 * delta))
+	# sat up and chattering; it rocks back as the arm comes over
+	_model.rotation.x = lerpf(_model.rotation.x, -0.25 if winding else 0.0, 1.0 - exp(-12.0 * delta))
+	_model.position.y = absf(sin(_t * 7.0)) * 0.025 if in_range else 0.0
+	for i in _arms.size():
+		# it throws with whichever arm is on the camera's side
+		var throwing := i == (0 if _dir > 0.0 else 1)
+		var back := 0.0
+		if throwing:
+			back = -2.3 if winding else (0.5 if _state_t < 0.18 else 0.0)
+		_arms[i].rotation.x = lerpf(_arms[i].rotation.x, back, 1.0 - exp(-22.0 * delta))
+	if _tail:
+		var flick := pow(maxf(0.0, sin(_t * (5.0 if in_range else 1.7))), 4.0)
+		_tail.rotation.x = -flick * 0.35
+		_tail.rotation.z = sin(_t * 2.3) * 0.08
+	if _head:
+		_head.rotation.z = sin(_t * 1.9) * 0.12
+		_head.rotation.x = lerpf(_head.rotation.x, clampf(-gap.y * 0.08, -0.4, 0.4), 1.0 - exp(-8.0 * delta))
+	for i in _ears.size():
+		_ears[i].rotation.x = sin(_t * 9.0 + i) * 0.12 if in_range else 0.0
+	_breathe(5.0, 0.03)
+	_blink_eyes(delta)
+	_check_player()
 
 
 func _set_state(s: String) -> void:
@@ -379,8 +541,13 @@ func _animate_porcupine(delta: float, phase: float) -> void:
 ## fixes on him, lowers its talons and fans its tail.
 func _animate_eagle(delta: float, yaw: float) -> void:
 	var bob := _t * 1.7
-	position.y = _base_y + sin(bob) * 1.1
+	var stooping := _state == "dive" or _state == "aim"
+	position.y = _base_y + sin(bob) * (0.35 if _def.has("dive") else 1.1) + _drop
 	var climb := cos(bob)                         # 1 rising fastest, -1 sinking
+	if _state == "dive":
+		climb = -1.0                              # wings half shut on the way down
+	elif _drop < -0.2:
+		climb = 1.0                               # and rowing hard on the way back up
 	var effort := smoothstep(-0.4, 0.3, climb)
 	_flap += delta * lerpf(4.0, 9.0, effort)
 	var amp := lerpf(0.05, 0.7, effort)
@@ -399,7 +566,8 @@ func _animate_eagle(delta: float, yaw: float) -> void:
 	_model.position.y = -beat * amp * 0.1         # each downstroke heaves the body up
 
 	var gap := player.global_position - position
-	var alarmed := player.control_enabled and absf(gap.x) < EAGLE_ALARM and gap.y < 1.5 and gap.y > -9.0
+	var alarmed := stooping or (player.control_enabled and absf(gap.x) < EAGLE_ALARM and gap.y < 1.5 \
+			and gap.y > -9.0)
 	_reach = lerpf(_reach, 1.0 if alarmed else 0.0, 1.0 - exp(-5.0 * delta))
 
 	var roll := clampf(-angle_difference(_model.rotation.y, yaw) * 0.45, -0.7, 0.7)
@@ -456,7 +624,8 @@ func _toe_lift(a: float, reach: float, hip: float) -> float:
 
 func _check_player() -> void:
 	var pp := player.global_position
-	var bottom: float = position.y - (_def.h * 0.5 if _def.has("fly") else 0.0)
+	var centred: bool = _def.has("fly") or _def.has("leap")
+	var bottom: float = position.y - (_def.h * 0.5 if centred else 0.0)
 	var top: float = bottom + _def.h
 	var was_above := _was_above
 	_was_above = pp.y >= top
@@ -466,6 +635,10 @@ func _check_player() -> void:
 	if absf(pp.x - position.x) > _def.hw + player.HALF_WIDTH:
 		return
 	if pp.y > top or pp.y + player.HEIGHT < bottom:
+		return
+	if player.hot > 0.0:
+		# red-hot: whatever he touches goes flying, spikes and all
+		_die()
 		return
 	# A fast fall can cover more than the top of a small critter in one tick, so
 	# also count it as a stomp if he was clear above us on the previous tick.
@@ -487,6 +660,18 @@ func _die() -> void:
 	_model.scale = Vector3(1.25, 0.45, 1.25) * _def.scale
 	Sfx.play("stomp", -2.0, randf_range(0.92, 1.1))
 	defeated.emit(self)
+
+
+func _tint(node: Node, colour: Color) -> void:
+	if node is MeshInstance3D and node.mesh:
+		for i in node.mesh.get_surface_count():
+			var m := node.mesh.surface_get_material(i) as BaseMaterial3D
+			if m:
+				var copy := m.duplicate() as BaseMaterial3D
+				copy.albedo_color = m.albedo_color * colour
+				node.set_surface_override_material(i, copy)
+	for c in node.get_children():
+		_tint(c, colour)
 
 
 func _use_paint(node: Node) -> void:

@@ -7,6 +7,7 @@ var berries := 0
 var berries_total := 0
 var gas := 1.0
 var farting := false
+var hot := 0.0                  ## how much of a chili pepper is left, 0 to 1
 
 var _time := 0.0
 var _bar_bg := StyleBoxFlat.new()
@@ -62,6 +63,21 @@ func _draw() -> void:
 		draw_style_box(_bar_fill, inner)
 	if empty and fmod(_time, 0.4) < 0.2:
 		draw_string(font, bar.position + Vector2(62, 21), "EMPTY", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("ff6b5a"))
+
+	# red-hot: a chili and how long it has left
+	if hot > 0.0:
+		var at := Vector2(52, 204)
+		draw_set_transform(at, -0.6, Vector2.ONE)
+		draw_colored_polygon(PackedVector2Array([Vector2(-9, -15), Vector2(9, -15), Vector2(5, 8), Vector2(0, 22),
+				Vector2(-5, 8)]), Color("e8413c"))
+		draw_rect(Rect2(-4, -23, 8, 9), Color("4f9a3a"))
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		var heat := Rect2(Vector2(84, 192), Vector2(180, 22))
+		draw_style_box(_bar_bg, heat)
+		_bar_fill.bg_color = Color("ff7a2a").lerp(Color("ffd23f"), 0.5 + 0.5 * sin(_time * 14.0))
+		var inner := heat.grow(-5)
+		inner.size.x = maxf(inner.size.y, inner.size.x * hot)
+		draw_style_box(_bar_fill, inner)
 
 
 func _heart(c: Vector2, r: float, full: bool) -> void:

@@ -11,18 +11,19 @@ const Autoplay := preload("res://scripts/autoplay.gd")
 
 ## The levels, in trail order. pos is (x, z) on the map: x runs right and z
 ## towards the camera. via are bends in the trail on the way from the circle
-## before; two close together make a hairpin. A level with no scene isn't
-## built yet: its circle is on the map, but the trail to it stays closed
-## whatever Toots has cleared.
+## before; two close together make a hairpin. Every level is the same scene,
+## laid out from the file scripts/level.gd lists for its place in the order. A
+## level with no scene isn't built yet: its circle is on the map, but the trail
+## to it stays closed whatever Toots has cleared.
 const LEVELS := [
 	{"name": "Huckleberry Meadow", "pos": Vector2(-21, 10), "via": [], "scene": "res://scenes/main.tscn"},
-	{"name": "Beaver Creek", "pos": Vector2(-19, -4), "via": [Vector2(-17, 4)], "scene": ""},
-	{"name": "Bighorn Ledges", "pos": Vector2(-4, 1), "via": [Vector2(-11, -7)], "scene": ""},
-	{"name": "Porcupine Flats", "pos": Vector2(10, 7), "via": [Vector2(2, 7)], "scene": ""},
-	{"name": "Eagle Pass", "pos": Vector2(15, -5), "via": [Vector2(17, 4)], "scene": ""},
+	{"name": "Beaver Creek", "pos": Vector2(-19, -4), "via": [Vector2(-17, 4)], "scene": "res://scenes/main.tscn"},
+	{"name": "Bighorn Ledges", "pos": Vector2(-4, 1), "via": [Vector2(-11, -7)], "scene": "res://scenes/main.tscn"},
+	{"name": "Porcupine Flats", "pos": Vector2(10, 7), "via": [Vector2(2, 7)], "scene": "res://scenes/main.tscn"},
+	{"name": "Eagle Pass", "pos": Vector2(15, -5), "via": [Vector2(17, 4)], "scene": "res://scenes/main.tscn"},
 	{"name": "The Bolter's Slide", "pos": Vector2(0.5, -15.5),
 			"via": [Vector2(13, -9.5), Vector2(2.5, -10.8), Vector2(2.6, -12.6), Vector2(10.5, -14.0),
-			Vector2(10.5, -16.0)], "scene": ""},
+			Vector2(10.5, -16.0)], "scene": "res://scenes/main.tscn"},
 ]
 
 ## Mountains: [x, z, height, radius]. The first is the bolter's, and the last
@@ -83,7 +84,7 @@ func _ready() -> void:
 	if not OS.get_cmdline_user_args().is_empty():
 		if Autoplay.skips_map():
 			set_process(false)
-			Game.go(LEVELS[0].scene)
+			Game.go(LEVELS[Game.level].scene)
 			return
 		add_child(Autoplay.new())
 	# everything here is still or moved per frame in _process()
