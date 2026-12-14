@@ -18,6 +18,12 @@ the arrow keys walk the trail to the next one once it is open: clearing a level
 opens the one after it. The trail ends high on the biggest mountain, where the
 Slide-Rock Bolter is waiting with its tail hooked over the summit.
 
+**Saving your trail** — Toots saves automatically at every summit. Once
+“Progress saved” appears, you can quit right there. Next time, the map opens
+at the furthest unlocked level. Walk back to replay earlier levels or see
+your best runs. The run with the most berries wins. A faster time breaks a tie.
+Signposts only apply during the current run.
+
 | Action            | Keyboard                              | Gamepad        |
 |-------------------|---------------------------------------|----------------|
 | Run               | A / D or arrow keys                   | stick / d-pad  |
@@ -85,7 +91,7 @@ chase, and a finale that tests everything before it.
     scenes/main.tscn     a level. Both are one node; everything else is built in code
     scripts/map.gd       the map: where the levels and mountains are, Toots, the bolter
     scripts/map_terrain.gd   the map's ground, and the trail laid over it
-    scripts/game.gd      key bindings, and what Toots has cleared so far
+    scripts/game.gd      key bindings and saved progress (user://trail-v1.json)
     scripts/level.gd     what a level is made of, and the order the levels come in
     scripts/levels/*.gd  one file a level: ground, ledges, enemies, pickups, hints
     scripts/player.gd    movement, fart flight, gas, cloud particles, animation
@@ -166,9 +172,16 @@ The icon is a Blender render of Toots; `tools/make_icon.sh` rebuilds it.
 
 ## Scripted test run
 
+Scripted runs leave your trail alone. To check saving and reloading with
+a separate temporary save, run
+
+    flatpak run org.godotengine.Godot --headless --path . -s tools/check_saves.gd
+
+For a screenshot run, use
+
     flatpak run org.godotengine.Godot --path . -- --shots="$PWD/.shots" --start-x=56 --secs=6
 
-skips the map, plays the level with canned input, saves a screenshot every half
+This skips the map, plays the level with canned input, saves a screenshot every half
 second and prints Toots's state, then quits. `--level=3` picks the level and
 `--moves=run,jump,fart` the inputs. `--moves=map` stays on the map instead; add `right` to try walking on
 along the trail, `enter` to play the level from there and `win` to be dropped on

@@ -427,10 +427,16 @@ func _win() -> void:
 	player.victory_toot()
 	Sfx.play("win", -3.0)
 	var secs := int(elapsed)
-	Game.record_win(berries, _berries.size(), secs)
+	var saved := Game.record_win(berries, _berries.size(), secs)
+	var prompt := "Press SPACE for the map"
+	if saved == OK:
+		prompt = "Progress saved    ·    " + prompt
+	elif saved != ERR_SKIP:
+		push_warning("Could not save trail progress: " + error_string(saved))
+		prompt = "Couldn't save progress    ·    " + prompt
 	var last := Game.level == Level.count() - 1
 	_show_message("TOP OF THE ROCKIES!" if last else "SUMMIT!", "Huckleberries: %d / %d      Time: %d:%02d" % [berries, _berries.size(), secs / 60, secs % 60],
-			"Press SPACE for the map")
+			prompt)
 	_shade.visible = false
 
 

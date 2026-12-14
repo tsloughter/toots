@@ -90,7 +90,8 @@ func _ready() -> void:
 	# everything here is still or moved per frame in _process()
 	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	_rng.seed = 20261111
-	if Game.map_terrain == null:
+	var first_visit := Game.map_terrain == null
+	if first_visit:
 		var made := Terrain.new()
 		made.build(LEVELS, PEAKS, LAKE)
 		Game.map_terrain = made
@@ -118,6 +119,9 @@ func _ready() -> void:
 	_goal = _at
 	_toots.position = _trail_point(_at)
 	_show_level()
+	if first_visit and not Game.cleared.is_empty():
+		_hint.text = "Progress loaded    ·    %d of %d summits reached" % [Game.cleared.size(), LEVELS.size()]
+		_hint_time = 2.6
 	if Game.fresh_win:
 		Game.fresh_win = false
 		_cheer = 1.8

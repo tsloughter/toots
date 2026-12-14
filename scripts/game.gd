@@ -3,6 +3,7 @@ extends Node
 ## Toots is standing on, what he has cleared so far, and the way between the
 ## map and a level.
 
+const Level := preload("res://scripts/level.gd")
 const MAP := "res://scenes/map.tscn"
 ## The biggest window that still gets 4x MSAA: a little over 1920 x 1080.
 const MSAA_MAX_PIXELS := 2_400_000
@@ -16,6 +17,7 @@ var map_terrain: RefCounted     ## built on the first visit to the map and kept;
 var resume := {}                ## {level, checkpoint, secs}, or empty
 
 var _leaving := false
+var _save_path := "user://trail-v1.json"
 
 
 func _ready() -> void:
@@ -31,6 +33,13 @@ func _ready() -> void:
 	_bind("confirm", [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE], [JOY_BUTTON_A, JOY_BUTTON_START])
 	get_window().size_changed.connect(_fit_antialiasing)
 	_fit_antialiasing()
+	# Scripted runs can drop Toots straight onto any summit. Keep them
+	# independent of the player's trail in both directions.
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--shots=") or arg.begins_with("--moves=") or arg.begins_with("--level="):
+			_save_path = ""
+			return
+	_load_progress()
 
 
 func _bind(action: String, keys: Array, buttons: Array, axis := -1, axis_value := 0.0) -> void:
@@ -67,11 +76,60 @@ func is_cleared(index: int) -> bool:
 	return cleared.has(index)
 
 
-func record_win(berries: int, total: int, secs: int) -> void:
+func record_win(berries: int, total: int, secs: int) -> Error:
 	fresh_win = true
 	var best: Dictionary = cleared.get(level, {})
 	if best.is_empty() or berries > best.berries or (berries == best.berries and secs < best.secs):
 		cleared[level] = {"berries": berries, "total": total, "secs": secs}
+	if _save_path == "":
+		return ERR_SKIP
+	return _save_progress()
+
+
+func _save_progress() -> Error:
+	# Use level names so a change in trail order won't move anyone's records.
+	var records := {}
+	for index in cleared:
+		records[Level.FILES[index]] = cleared[index]
+	# Finish writing beside the previous save before replacing it.
+	var temp := _save_path + ".tmp"
+	var file := FileAccess.open(temp, FileAccess.WRITE)
+	if file == null:
+		return FileAccess.get_open_error()
+	if not file.store_string(JSON.stringify(records)):
+		return ERR_FILE_CANT_WRITE
+	file.flush()
+	var error := file.get_error()
+	file.close()
+	if error != OK:
+		return error
+	return DirAccess.rename_absolute(temp, _save_path)
+
+
+func _load_progress() -> void:
+	if not FileAccess.file_exists(_save_path):
+		return
+	var json := JSON.new()
+	if json.parse(FileAccess.get_file_as_string(_save_path)) != OK or not json.data is Dictionary:
+		push_warning("Could not read the saved trail.")
+		return
+	for i in Level.count():
+		var run: Variant = json.data.get(Level.FILES[i])
+		if not run is Dictionary or not _valid_run(run):
+			continue
+		cleared[i] = {"berries": int(run.berries), "total": int(run.total), "secs": int(run.secs)}
+	# Start at the first unfinished stop, or the final summit after winning.
+	while level + 1 < Level.count() and is_cleared(level):
+		level += 1
+
+
+func _valid_run(run: Dictionary) -> bool:
+	# JSON numbers come back as floats. Only restore whole, nonnegative stats.
+	for key in ["berries", "total", "secs"]:
+		var value: Variant = run.get(key)
+		if not value is float or value < 0 or value > 2147483647 or value != floorf(value):
+			return false
+	return run.berries <= run.total
 
 
 func go(scene: String) -> void:
